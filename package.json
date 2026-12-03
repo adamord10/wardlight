@@ -1,0 +1,25 @@
+{
+  "name": "wardlight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Patient-reviewed visit intake and community research panels for a synthetic hospital demonstration.",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "start": "node src/server/main.mjs",
+    "build:site": "node scripts/build-site.mjs",
+    "test": "node --test",
+    "test:browser": "node scripts/check-browser.mjs",
+    "test:history": "node scripts/check-history-search.mjs",
+    "test:handoff": "npm run build:site && node scripts/check-chatgpt-handoff.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.57.0"
+  },
+  "dependencies": {
+    "pg": "8.16.3"
+  }
+}

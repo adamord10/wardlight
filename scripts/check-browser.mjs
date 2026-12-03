@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { chromium } from 'playwright-core';
+import { createDemoServer } from '../src/server/main.mjs';
+import { followupOptions } from '../src/intake/index.mjs';
+
+async function openBrowser() {
+  if (process.env.BROWSER_PATH) {
+    return chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
+  }
+  for (const channel of ['chrome', 'msedge', undefined]) {
+    try { return await chromium.launch({ channel, headless: true }); } catch { /* try the next installation */ }
+  }
+  throw new Error('Install Chrome or Edge, or set BROWSER_PATH to a Chromium executable.');
+}
+
+async function readAggregate(page) {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/overview');
+    if (!response.ok) throw new Error('Could not read the planner aggregate.');
+    return response.json();
+  });
+}
+
+// The URL encoded in the QR is also supplied as an accessible link. Open it in a separate mobile cookie jar.
+async function patientToPlanner({ desktop, phone, origin }) {
+  await desktop.goto(origin + '/#overview');
+  await desktop.getByRole('heading', { name: 'Community overview' }).waitFor().catch(async error => {
+    throw new Error('Planner workspace did not open. ' + (await desktop.locator('main').innerText()).slice(0,240), {cause:error});
+  });
+  const before = await readAggregate(desktop);
+  const inviteResponse = desktop.waitForResponse(response =>
+    response.url().endsWith('/api/visits') && response.request().method() === 'POST');
+  await desktop.getByRole('button', { name: 'Pair a phone' }).click();
+  const invite = await (await inviteResponse).json();
+  const dialog = desktop.getByRole('dialog');
+  assert.equal(await dialog.locator('.qrbox svg').count(), 1);
+  const link = await dialog.getByRole('link', { name: 'Open patient link' }).getAttribute('href');
+  assert.equal(new URL(link).searchParams.get('pair'), invite.token);
+  await phone.goto(link);
+  await phone.getByLabel('Check-in code').fill(invite.verificationCode);
+  await phone.getByRole('button', { name: 'Verify visit' }).click();
+
+  await phone.getByText('Other ways to add information',{exact:true}).click();
+  await phone.getByRole('button', { name: /Use fictional conversation/ }).click();
+  assert.equal(await phone.getByRole('link', { name: 'Visit brief' }).count(), 0);
+  assert.equal(await phone.getByRole('combobox', { name: /Review decision for excerpt/ }).count(), 4);
+  await phone.getByLabel('Review decision for excerpt 1').selectOption('accept');
+  await phone.getByLabel('Review decision for excerpt 2').selectOption('accept');
+  await phone.getByLabel('Review decision for excerpt 3').selectOption('edit');
+  const correction = 'I tried an earlier bedtime only once.';
+  await phone.getByLabel('Your corrected value').fill(correction);
+  await phone.getByLabel('Review decision for excerpt 4').selectOption('accept');
+  await phone.getByRole('button', { name: 'Continue to sharing' }).click();
+
+  // An unchecked purpose must also hide its supplemental questions on the phone.
+  assert.equal(await phone.getByLabel('Self-reported borough').isVisible(), false);
+  assert.equal(await phone.getByRole('heading', { name: 'One chart follow-up' }).isVisible(), false);
+  await phone.getByRole('button', { name: 'Back', exact: true }).click();
+  assert.equal(await phone.getByLabel('Your corrected value').inputValue(), correction);
+  await phone.getByRole('button', { name: 'Continue to sharing' }).click();
+  await phone.getByRole('checkbox', { name: /Use for visit care/ }).check();
+  await phone.getByRole('checkbox', { name: /Use for community research/ }).check();
+  await phone.getByLabel(/Did you fill the prescription/).selectOption(followupOptions[0]);
+  await phone.getByLabel('Self-reported borough').selectOption('queens');
+  await phone.getByLabel('Self-reported age in years').fill('37');
+  await phone.getByLabel('Permission to recontact').selectOption('sms');
+  await phone.getByRole('button', { name: 'Submit sharing choices' }).click();
+  await phone.getByRole('heading', { name: 'Sharing choices saved' }).waitFor();
+
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  const after = await readAggregate(desktop);
+  assert.equal(after.consented, before.consented + 1);
+  assert.equal(after.contactable, before.contactable + 1);
+  assert.equal(after.signals.find(s => s.id === 'pharmacy').contributors,
+    before.signals.find(s => s.id === 'pharmacy').contributors + 1);
+  await desktop.getByRole('link', { name: 'Visit brief', exact: true }).click();
+  await desktop.getByRole('heading', { name: 'Needs reconciliation', exact: true }).waitFor();
+  await desktop.getByText(correction, { exact: true }).waitFor();
+  const source = desktop.getByText(correction, { exact: true }).locator('..');
+  await source.getByText('View approved source').click();
+  await source.getByText('I tried going to bed earlier, but the headaches continued.', { exact: true }).waitFor();
+  assert.equal(await desktop.getByText('The pharmacy by my home closes before my shift ends.', { exact: true }).count(), 0);
+  console.log('Passed paired mobile intake, evidence review, correction, purpose controls, chart discrepancy, and planner aggregate increment.');
+}
+
+async function panelToSurvey({ desktop, workstation }) {
+  await desktop.getByRole('link', { name: 'Panel builder' }).click();
+  await desktop.getByRole('button', { name: 'Freeze panel' }).click();
+  await desktop.getByRole('button', { name: 'Open poll waves' }).first().waitFor();
+  await desktop.getByRole('link', { name: 'Community signals' }).click();
+  await desktop.getByRole('button', { name: 'Draft follow-up poll' }).first().click();
+  await desktop.getByRole('button', { name: 'Save draft wave' }).click();
+  await desktop.getByRole('button', { name: 'Open delivery inbox' }).click();
+  await desktop.getByRole('button', { name: 'Release wave' }).click();
+  await desktop.getByRole('button', { name: 'Dispatch invitations' }).click();
+  await desktop.getByRole('button', { name: 'Simulate attrition' }).click();
+
+  await desktop.getByLabel('Channel filter').selectOption('email');
+  const survey = await workstation.newPage();
+  const open = desktop.getByRole('link', { name: 'Open survey' }).first();
+  const url = new URL(await open.getAttribute('href'), desktop.url());
+  await survey.goto(url.href);
+  await survey.getByLabel('Yes', { exact: true }).check();
+  await survey.getByRole('button', { name: 'Submit answer' }).click();
+  await survey.getByRole('button', { name: 'Correct answer' }).click();
+  await survey.getByLabel('No', { exact: true }).check();
+  await survey.getByRole('button', { name: 'Save correction' }).click();
+  await survey.getByText('Answer recorded').waitFor();
+
+  await desktop.getByLabel('Channel filter').selectOption('call');
+  const call = desktop.getByRole('link', { name: 'Record phone reply' }).first();
+  await survey.goto(new URL(await call.getAttribute('href'), desktop.url()).href);
+  await survey.getByLabel('Yes', { exact: true }).check();
+  await survey.getByRole('button', { name: 'Submit answer' }).click();
+  await survey.getByText('Answer recorded').waitFor();
+  await survey.getByRole('button', { name: 'Opt out of future contact' }).click();
+  await survey.getByRole('button', { name: 'Confirm opt-out' }).click();
+  await survey.getByText('Contact preference updated').waitFor();
+
+  await desktop.getByRole('button', { name: 'View wave results' }).click();
+  await desktop.getByRole('heading', { name: 'Who responded?' }).waitFor();
+  const { waves } = await desktop.evaluate(async () => (await fetch('/api/waves')).json());
+  const [wave] = waves;
+  assert.equal(wave.counts.invited, 250);
+  assert.equal(wave.counts.responded, 2);
+  assert.ok(wave.counts.simulated > 0);
+  assert.equal(wave.answers.No, 1);
+  assert.equal(wave.answers.Yes, 1);
+  console.log('Passed frozen 250-person panel, poll release, test delivery, link and phone replies, corrections, opt-out, and separate scenario counts.');
+}
+
+// These are independent local rehearsal identities. Hosted sign-in needs separate real site accounts.
+async function testThreeDeviceHandoff({owner, clinician, patient, origin}) {
+  await owner.goto(origin + '/#team');
+  await owner.getByLabel('Assigned role').selectOption('clinician');
+  await owner.getByRole('button', {name:'Create role invitation'}).click();
+  const invitation = owner.locator('.receipt').filter({hasText:'Invitation ready'});
+  const joinUrl = new URL(await invitation.locator('.mono').innerText());
+  assert.equal(joinUrl.origin, origin);
+  assert.ok(joinUrl.searchParams.has('join'));
+  await clinician.goto(joinUrl.href);
+  await clinician.getByRole('button', {name:'Accept role invitation'}).click();
+  await clinician.getByRole('heading', {name:'Visit brief', exact:true}).waitFor();
+  await clinician.getByText('Awaiting approved visit information').waitFor();
+  assert.equal(await clinician.getByRole('link', {name:'Panel builder'}).count(), 0);
+  assert.equal(await clinician.getByRole('link', {name:'Team access'}).count(), 0);
+  await clinician.goto(origin + '/#panels');
+  await clinician.getByRole('heading', {name:'Visit brief', exact:true}).waitFor();
+  assert.deepEqual(await clinician.evaluate(async () => (await (await fetch('/api/session')).json()).roles), ['clinician']);
+
+  await clinician.getByRole('button', {name:'Pair a phone'}).click();
+  const dialog = clinician.getByRole('dialog');
+  await dialog.getByRole('heading', {name:'Pair a patient device'}).waitFor();
+  assert.equal(await dialog.locator('.qrbox svg').count(), 1);
+  const pairingCode = await dialog.locator('p strong').innerText();
+  const patientUrl = await dialog.getByRole('link', {name:'Open patient link'}).getAttribute('href');
+  await patient.goto(patientUrl);
+  await patient.getByLabel('Check-in code').fill(pairingCode);
+  await patient.getByRole('button', {name:'Verify visit'}).click();
+  await patient.getByText('Other ways to add information',{exact:true}).click();
+  await patient.getByRole('button', {name:/Answer directly/}).click();
+  const answer = 'I tried an earlier bedtime twice this week.';
+  await patient.getByLabel(/What brought you in/).fill(answer);
+  await patient.getByRole('button', {name:'Review excerpts'}).click();
+  await patient.getByLabel('Review decision for excerpt 1').selectOption('accept');
+  await patient.getByRole('button', {name:'Continue to sharing'}).click();
+  await patient.getByRole('checkbox', {name:/Use for visit care/}).check();
+  await patient.getByRole('button', {name:'Submit sharing choices'}).click();
+  await patient.getByRole('heading', {name:'Sharing choices saved'}).waitFor();
+  assert.equal(await patient.getByRole('link', {name:'Visit brief', exact:true}).count(), 0);
+  assert.deepEqual(await patient.evaluate(async () => (await (await fetch('/api/session')).json()).roles), ['patient']);
+
+  await dialog.getByRole('button', {name:'Close'}).click();
+  await clinician.reload();
+  await clinician.getByText(answer, {exact:true}).first().waitFor();
+  const clinicianSession = await clinician.evaluate(async () => (await (await fetch('/api/session')).json()));
+  assert.equal(clinicianSession.role, 'clinician');
+  assert.deepEqual(clinicianSession.roles, ['clinician']);
+  assert.equal(clinicianSession.owner, false);
+  console.log('Passed three simulated local identities: owner invited clinician, clinician paired a patient, and the care-only brief reached the assigned clinician.');
+}
+
+const browser = await openBrowser();
+const server = createDemoServer({ file: ':memory:', databaseUrl: null, publicOrigin: null });
+try {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const workstation = await browser.newContext({ viewport: {width: 1360, height: 840} });
+  const handset = await browser.newContext({ viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true });
+  const pageErrors = [];
+  for (const context of [workstation, handset]) {
+    context.setDefaultTimeout(12_000);
+    context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
+  }
+  const desktop = await workstation.newPage(), phone = await handset.newPage();
+  await patientToPlanner({ desktop, phone, origin });
+  await panelToSurvey({ desktop, workstation });
+  const pilot = [];
+  for (const options of [{}, {}, {viewport:{width:390,height:844},isMobile:true,hasTouch:true}]) {
+    const context = await browser.newContext(options);
+    context.setDefaultTimeout(12_000);
+    context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
+    pilot.push(await context.newPage());
+  }
+  await testThreeDeviceHandoff({owner:pilot[0], clinician:pilot[1], patient:pilot[2], origin});
+  assert.deepEqual(pageErrors, []);
+} finally {
+  await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}

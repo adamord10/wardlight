@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.data/
+data/
+*.sqlite*
+*.db*
+.wardlight/
+test-results/
+dist/
+.sites-checkout*/
