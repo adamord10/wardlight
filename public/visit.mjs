@@ -146,7 +146,9 @@ export async function intakePage(ctx){
       try{worker=new Worker('/history-worker.mjs',{type:'module'})}
       catch{status.textContent='This browser could not start local search. Try a current browser or the patient form.';return}
       window.addEventListener('hashchange',stop,{once:true})
+      const active=worker
       worker.onmessage=({data})=>{
+        if(active!==worker)return
         stop()
         if(!status.isConnected)return
         if(data.error){status.textContent=data.error;return}
@@ -154,7 +156,7 @@ export async function intakePage(ctx){
         stage(found,(sample?'Fictional chat archive.':'Selected chat archive.')+(Number.isInteger(conversations)?' '+conversations+' conversations searched.':'')+
           (coverage?.skipped?' '+coverage.skipped+' skipped because a supported active branch could not be read.':''))
       }
-      worker.onerror=()=>{stop();status.textContent='The archive could not be read. Try a conversation JSON or select a single thread.'}
+      worker.onerror=()=>{if(active!==worker)return;stop();status.textContent='The archive could not be read. Try a conversation JSON or select a single thread.'}
       worker.postMessage({action:'profile',scope,...(file?{file}:{})})
     }
     const file=h('input',{type:'file',accept:'.json,.zip',onchange:()=>{if(file.files[0])scan(file.files[0])}})
@@ -166,10 +168,13 @@ export async function intakePage(ctx){
   }
   function selectedThread(){
     const choices=h('div',{class:'stack'}),status=h('p',{class:'help',role:'status'})
+    let selection=0
     const file=h('input',{type:'file',accept:'.json,.zip',onchange:async()=>{
-      choices.replaceChildren();if(!file.files[0])return;status.textContent='Reading conversations on this device…'
+      const active=++selection
+      choices.replaceChildren();status.textContent='';if(!file.files[0])return;status.textContent='Reading conversations on this device…'
       try{
         const threads=await readChatGPTFile(file.files[0]);let thread=threads[0],branch
+        if(active!==selection)return
         if(!thread)throw new Error('No supported conversations were found.')
         const branchBox=h('div',{})
         function drawBranch(){
@@ -182,7 +187,7 @@ export async function intakePage(ctx){
           if(!branch.value)throw new Error('Choose a conversation branch.')
           stage(extractProfileFacts(conversationPassages(thread,scope,branch.value),'archive'),'Selected conversation.')
         },'primary'))
-      }catch(e){status.textContent=errorText(e)}
+      }catch(e){if(active===selection)status.textContent=errorText(e)}
     }})
     mount(panel(cardHead('Import selected chats'),field('ChatGPT export ZIP or conversation JSON',file),status,choices,
       h('div',{class:'actions'},btn('Back to profile',start,'quiet'))))

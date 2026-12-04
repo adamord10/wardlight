@@ -4,6 +4,7 @@ const sourceNames={chatgpt:'ChatGPT context', patient:'Patient entry', archive:'
 export const sourceName=source=>sourceNames[source] || 'Recorded source'
 const copy=val=>structuredClone(val)
 const present=value=>value!==undefined && value!==null && (Array.isArray(value)?value.length>0:String(value).trim()!=='')
+const repeatable=new Set(['symptoms','allergies','medications','medicationUse','purchases','diagnoses','tests','clinicalNarrative','communityProblems'])
 const readable=name=>String(name).replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())
 function contextText(value) {
   if (value==null) return ''
@@ -61,6 +62,8 @@ export function profileSections(profile,{onEdit,missingOnly=false}={}) {
       const changedChart=chart.filter(c=>!facts.some(f=>JSON.stringify(f.value)===JSON.stringify(c.value)))
       body.push(h('div',{class:'profile-fact', 'data-field':def.id},
         h('div',{class:'section-actions'},h('h3',{},def.label),onEdit && btn('Edit '+def.label,()=>onEdit([def]),'quiet')),
+        ['displayName','age','area','income','studentStatus','workSchedule'].includes(def.id) &&
+          new Set(facts.map(f=>String(f.value).toLowerCase())).size>1 && h('p',{class:'help'},'Sources give different values. Check the context for each entry.'),
         facts.map(f=>h('div',{class:'fact-value'},h('div',{class:'labels'},h('p',{},displayValue(def,f.value)),badge(sourceName(f.source),f.source==='chart'?'blue':'mint')),factDetails(f))),
         changedChart.map(f=>h('p',{class:'help'},'Chart also records '+displayValue(def,f.value)+'.'))))
     }
@@ -120,7 +123,7 @@ export function profileEditor(profile,defs,{save,back,includeContact=false,perso
       })
     }
     for(const original of base.length?base:[null]) add(original)
-    return h('div',{class:'profile-input'},holder)
+    return h('div',{class:'profile-input'},holder,repeatable.has(def.id)&&btn('Add another entry for '+def.label,()=>add(null),'quiet'))
   }
   const boxes=defs.length===1 ? defs.map(renderInput) : [...catalogGroups(defs)].map(([group,fields])=>
     h('section',{class:'profile-form-group'},h('h3',{},group),fields.map(renderInput)))
