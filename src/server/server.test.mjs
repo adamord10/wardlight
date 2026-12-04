@@ -200,3 +200,14 @@ test('entered community themes count each consenting contributor once and suppre
   assert.deepEqual(report.signals.map(s=>[s.id,s.contributors,s.denominator]),[['housing',12,23]]);
   assert(!JSON.stringify(report).includes('Difficulty finding safe housing'));
 });
+
+test('community themes exclude negated issues and retain reported barriers',()=>{
+  function themes(value){
+    return enteredFrame({withdrawn:[]},'p-example',{profile:{
+      grants:{care:true,research:true},facts:[{field:'communityProblems',value,source:'patient'}]
+    }}).barriers;
+  }
+  assert.deepEqual(themes('No housing issues'),[]);
+  assert.deepEqual(themes('We have no housing issues, but the bus is unreliable.'),['transport']);
+  assert.deepEqual(themes('No affordable housing is available.'),['housing']);
+});

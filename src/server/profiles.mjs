@@ -184,8 +184,11 @@ export function enteredFrame(state,key,slot) {
   const barriers=new Set(legacy.barriers);
   for(const raw of values(facts,'barriers')){const category=acceptedOption('barriers',raw);if(category)barriers.add(category)}
   for(const issue of values(facts,'communityProblems')){
-    if(/^(none|no issues?|no problems?|unknown|declined|no concerns?)\b/i.test(issue) || /\b(?:no difficulty|no trouble|not a concern)\b/i.test(issue))continue;
-    for(const [tag,re] of Object.entries(tagWords))if(re.test(issue))barriers.add(tag);
+    for(const part of issue.split(/[.,;!?]|\b(?:but|however)\b/i)){
+      const clause=part.trim();
+      if(/^(none|unknown|declined)\b/i.test(clause) || /\b(?:no(?:\s+[\w'-]+){0,3}\s+(?:issues?|problems?|concerns?|barriers?|difficulty|trouble)|not a concern)\b/i.test(clause))continue;
+      for(const [tag,re] of Object.entries(tagWords))if(re.test(clause))barriers.add(tag);
+    }
   }
   const area=acceptedOption('area',first(facts,'area'))??slot.researchProfile?.area??null;
   const age=first(facts,'age')??slot.researchProfile?.age??null;
