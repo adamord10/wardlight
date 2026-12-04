@@ -44,6 +44,31 @@ try {
     return data;
   }
 
+  async function checkSourceMenu(page,{personal=false,privateLink=false}={}) {
+    const card=page.locator('main section').filter({has:page.getByRole('heading',{name:'Build your profile',exact:true})});
+    const toggle=card.locator('summary').filter({hasText:'Other ways to add information'});
+    const choices=toggle.locator('..');
+    const chatgpt=card.getByRole('button',{name:/^Use ChatGPT context/});
+    await chatgpt.waitFor();
+    assert.equal(await choices.evaluate(el=>el.open),false);
+    assert.equal(await card.locator('button:visible').count(),1,'ChatGPT should be the sole primary source.');
+    assert.equal(await card.locator('a:visible').count(),0);
+    await chatgpt.focus();
+    await page.keyboard.press('Tab');
+    assert(await toggle.evaluate(el=>el===document.activeElement),'The keyboard should move from ChatGPT to the source menu.');
+    await page.keyboard.press('Enter');
+    for(const source of ['Search chat history','Patient form','Import selected chats','Bring an AI answer']) {
+      await choices.getByRole('button',{name:new RegExp('^'+source)}).waitFor();
+    }
+    assert.equal(await choices.getByRole('button',{name:/^Load fictional profile/}).count(),personal?0:1);
+    assert.equal(await choices.getByRole('link',{name:'Open my private profile'}).count(),privateLink?1:0);
+    await page.keyboard.press('Tab');
+    assert(await choices.evaluate(el=>el.contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'));
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Space');
+    assert.equal(await choices.evaluate(el=>el.open),false);
+  }
+
   async function openScenario(name,personal=false) {
     const owner='owner-'+name,patient=personal?privateActor:'patient-'+name,mode=personal?'personal':'demo';
     if(!personal){
@@ -59,6 +84,7 @@ try {
     context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
     const original = await context.newPage();
     await original.goto(origin+(personal?'/#my-profile':'/#intake'));
+    await checkSourceMenu(original,{personal});
     if(personal){
       await original.getByRole('heading',{name:'My private profile'}).waitFor();
       assert.equal(await original.getByRole('button',{name:/Load fictional profile/}).count(),0);
@@ -161,6 +187,11 @@ try {
     await review.getByRole('heading',{name:'Patient profile',exact:true}).waitFor();
     assert.equal((await call(personal.patient,'/api/profile')).version,0);
     assert(!(await review.locator('main').innerText()).includes(facts[0].value));
+    await checkSourceMenu(review,{privateLink:true});
+    await review.locator('summary').filter({hasText:'Other ways to add information'}).click();
+    await review.getByRole('link',{name:'Open my private profile'}).click();
+    await review.getByRole('heading',{name:'My private profile',exact:true}).waitFor();
+    await review.getByText(facts[0].value,{exact:true}).waitFor();
     console.log('Passed synthetic owner-only private flow without a paired visit or fictional chart.');
   }finally{await personal.context.close()}
 } finally {

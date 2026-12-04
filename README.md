@@ -21,7 +21,7 @@ The Node server stores rehearsal work in `.data/wardlight.sqlite`. The default p
 
 | Time | Presenter action |
 | --- | --- |
-| First minute | Open **Visit intake**, start the fictional visit and select **Load fictional profile**. For a live ChatGPT handoff, choose **Use ChatGPT context**, send the displayed request in ChatGPT and return to the draft. |
+| First minute | Open **Visit intake**, start the fictional visit and choose **Use ChatGPT context**. Send the displayed request in ChatGPT and return to the draft. For a rehearsal with sample data, expand **Other ways to add information** and choose **Load fictional profile**. |
 | Second minute | Open the home, school and health sections. Read a fact with its source and context. Use **Show missing fields** and add one detail from the patient. |
 | Third minute | Choose **Save profile**. Open **Patient directory**, select **Entered intakes** and find the saved person. Select **Seeded examples** to explore the 1,600 fictional patients. |
 | Fourth minute | Open **Panel builder**, switch its population to **Entered intakes**, set a feasible size, preview and freeze the panel. |

@@ -87,19 +87,19 @@ export async function intakePage(ctx){
   }
   function start(){
     const profile=view(),gaps=saved.catalog.filter(d=>!availableFacts(profile,d.id).length)
-    const description=personal?'Use your own stated details. Bring in information from ChatGPT, an export, or the patient form.':
+    const description=personal?'Use your own stated details to build your private profile.':
       saved.grants?.care===false?'Use fictional information. Your earlier choice to limit care sharing still applies.':
       'Use fictional information. Saved fields are available to your demo care team.'
     mount(panel(cardHead('Build your profile',description),
-      h('div',{class:'profile-sources'},
-        current.chatgptHandoff&&option('Use ChatGPT context','Prepare a draft in your connected ChatGPT account.','message',()=>useChatGPT()),
+      current.chatgptHandoff&&h('div',{class:'profile-sources'},
+        option('Use ChatGPT context','Prepare a draft in your connected ChatGPT account.','message',()=>useChatGPT())),
+      h('details',{class:'source-options'},h('summary',{},'Other ways to add information'),h('div',{class:'profile-sources'},
         option('Search chat history','Find stated details in a ChatGPT export on this device.','brief',()=>archive()),
         option('Patient form','Enter or update details directly.','intake',()=>editor(saved.catalog,true)),
-        !personal&&option('Load fictional profile','Try an example assembled from fictional conversations.','group',()=>archive(true))),
-      h('details',{class:'source-options'},h('summary',{},'Other ways to add information'),h('div',{class:'profile-sources'},
+        !personal&&option('Load fictional profile','Try an example assembled from fictional conversations.','group',()=>archive(true)),
         option('Import selected chats','Choose one conversation and branch from an export.','brief',()=>selectedThread()),
-        option('Bring an AI answer','Paste a summary, original messages, or your own words.','message',()=>pasteText()))),
-      !personal&&current.personalProfile&&h('div',{class:'actions'},privateLink())),
+        option('Bring an AI answer','Paste a summary, original messages, or your own words.','message',()=>pasteText())),
+        !personal&&current.personalProfile&&h('div',{class:'actions'},privateLink()))),
       message&&h('div',{class:'receipt',role:'status'},h('strong',{},message),dirty&&h('div',{class:'actions tight'},
         btn('Save profile',()=>save(facts),'primary','check'),btn('Discard draft',()=>{facts=saved.facts;dirty=false;message='Draft discarded';start()}))),
       h('div',{class:'section-actions profile-toolbar'},h('div',{},h('h2',{},missingOnly?'Missing details':'Profile details'),

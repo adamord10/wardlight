@@ -72,6 +72,13 @@ async function pairedPage(browser,origin) {
   page.on('pageerror',error => pageErrors.push(error.message));
   await page.goto(origin+'/#intake');
   await page.getByRole('button',{name:'Open fictional visit'}).click();
+  const toggle=page.locator('summary').filter({hasText:'Other ways to add information'});
+  await toggle.waitFor();
+  assert.equal(await toggle.evaluate(summary=>summary.parentElement.open),false);
+  assert.equal(await page.getByRole('button',{name:/^Use ChatGPT context/i}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/^Search chat history/i}).count(),0);
+  await toggle.focus();
+  await page.keyboard.press('Enter');
   await page.getByRole('button',{name:/^Search chat history/i}).waitFor();
   return {page,context,requests,pageErrors};
 }
@@ -132,6 +139,33 @@ async function uploadedArchive(browser,origin) {
   } finally { await context.close(); }
 }
 
+async function selectedAndPasted(browser,origin) {
+  const {page,context,requests,pageErrors}=await pairedPage(browser,origin);
+  try {
+    const start=requests.length;
+    await page.getByRole('button',{name:/^Import selected chats/}).click();
+    await page.getByLabel(/^ChatGPT export ZIP or conversation JSON/).setInputFiles({
+      name:fileName,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(archive)),
+    });
+    await page.getByRole('combobox',{name:/^Conversation(?! branch)/}).selectOption({label:privateTitles[1]});
+    await page.getByRole('button',{name:'Use selected thread'}).click();
+    await page.locator('[data-field="allergies"]').getByText(approved,{exact:true}).first().waitFor();
+    assert.equal(await page.locator('[data-field="occupation"]').count(),0);
+    await page.getByRole('button',{name:'Discard draft'}).click();
+    await page.locator('summary').filter({hasText:'Other ways to add information'}).click();
+    await page.getByRole('button',{name:/^Bring an AI answer/}).click();
+    const summary='The fictional patient described having difficulty staying asleep.';
+    await page.getByLabel('Selected text').fill(summary);
+    await page.getByRole('button',{name:'Add to profile draft'}).click();
+    const fact=page.locator('[data-field="clinicalNarrative"]');
+    await fact.getByText(summary,{exact:true}).waitFor();
+    await fact.getByText('ChatGPT context',{exact:true}).waitFor();
+    assertDeviceOnly(requests.slice(start),origin,[fileName,...privateTitles,summary,approved]);
+    assert.deepEqual(pageErrors,[]);
+    console.log('Passed single-thread import and pasted AI summary through the source menu.');
+  }finally{await context.close()}
+}
+
 const browser = await launch();
 const server = createDemoServer({file:':memory:',databaseUrl:null,publicOrigin:null});
 try {
@@ -140,6 +174,7 @@ try {
   const origin = 'http://127.0.0.1:' + server.address().port;
   await sampleRun(browser,origin);
   await uploadedArchive(browser,origin);
+  await selectedAndPasted(browser,origin);
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

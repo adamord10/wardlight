@@ -44,13 +44,17 @@ async function patientToPlanner({ desktop, phone, origin }) {
   const initial=await phone.evaluate(async()=> (await fetch('/api/profile')).json());
   assert.equal(initial.version,0);
   assert(initial.chartFacts.some(f=>f.field==='medicationList'));
+  const alternatives=phone.locator('summary').filter({hasText:'Other ways to add information'});
+  await alternatives.click();
   await phone.getByRole('button',{name:/^Load fictional profile/}).click();
   await phone.getByRole('button',{name:'Save profile'}).waitFor();
+  await alternatives.click();
   await phone.getByRole('button',{name:/^Load fictional profile/}).click();
   await phone.getByText(/These facts are already in your draft/).waitFor();
   await phone.getByRole('button',{name:'Show missing fields'}).click();
   await phone.getByRole('heading',{name:'Missing details'}).waitFor();
   await phone.getByRole('button',{name:'Show all fields'}).click();
+  await alternatives.click();
   await phone.getByRole('button',{name:/^Patient form/}).click();
   const correction='The fictional patient has trouble collecting a prescription after work.';
   await phone.getByLabel('Additional visit context',{exact:true}).first().fill(correction);
