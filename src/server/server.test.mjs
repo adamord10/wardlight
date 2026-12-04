@@ -72,6 +72,38 @@ test('single-use staff links lock roles and patient pairing works from a separat
   assert.equal((await outsider('brief')).version,0);
 });
 
+test('panel deletion is planner-scoped, removes only draft waves and invalidates the original preview', async t => {
+  const device = await app(t), planner = device(), outreach = device(), outsider = device();
+  await planner('session'); await outsider('session');
+  const invite = await planner('team/invites',{role:'outreach'});
+  await outreach('team/accept',{token:invite.token});
+
+  async function makePanel() {
+    const preview = await planner('panels/preview',{preset:'city',size:20});
+    const panel = await planner('panels/freeze',{previewId:preview.id});
+    return {panel,preview};
+  }
+  const disposable = await makePanel(), retained = await makePanel();
+  const makeWave = panel => planner('waves',{panelId:panel.id,question:'Was transportation available?'});
+  const draft = await makeWave(disposable.panel);
+  const keptDraft = await makeWave(retained.panel);
+  const released = await makeWave(retained.panel);
+  await outreach('waves/'+released.id+'/release',{dispatch:false});
+
+  const remove = 'panels/'+disposable.panel.id+'/delete';
+  await outreach(remove,{},403);
+  await outsider(remove,{},404);
+  await planner('panels/'+retained.panel.id+'/delete',{},409);
+  assert.equal((await planner(remove,{})).deleted,disposable.panel.id);
+  await planner('panels/freeze',{previewId:disposable.preview.id},404);
+  assert.equal((await planner('panels/freeze',{previewId:retained.preview.id})).id,retained.panel.id);
+  const {panels} = await planner('panels');
+  assert.deepEqual(panels.map(panel=>[panel.id,panel.releasedWaves]),[[retained.panel.id,1]]);
+  const {waves} = await planner('waves');
+  assert.deepEqual(new Set(waves.map(wave=>wave.id)),new Set([keptDraft.id,released.id]));
+  await outreach('waves/'+draft.id+'/release',{},404);
+});
+
 test('frozen panel, durable simulated inbox, survey corrections and scenario separation', async t => {
   const device = await app(t), planner = device(), outreach = device(), respondent = device(), outsider = device();
   await planner('session'); await outsider('session');

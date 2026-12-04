@@ -295,6 +295,7 @@ export async function route(store, method, pathname, query, body, token, setSess
     demand(!state.waves.some(wave => wave.panelId === panel.id && wave.status !== 'draft'), 409,
       'This panel has a released poll wave, so it is kept for the record.');
     state.panels = state.panels.filter(item => item.id !== panel.id);
+    state.previews = state.previews.filter(preview => preview.id !== panel.previewId);
     state.waves = state.waves.filter(wave => wave.panelId !== panel.id);
     audit(state, 'panel.deleted', session, panel.id);
     return persist({ deleted: panel.id });
