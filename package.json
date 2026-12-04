@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/server/main.mjs",
     "build:site": "node scripts/build-site.mjs",
+    "build:rpp-avatars": "node scripts/build-rpp-avatars.mjs",
     "test": "node --test",
     "test:browser": "node scripts/check-browser.mjs",
     "test:history": "node scripts/check-history-search.mjs",

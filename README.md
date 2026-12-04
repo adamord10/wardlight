@@ -59,6 +59,18 @@ The first hosted release is owner-private. When the roster is ready, grant the i
 - The care brief reads a synthetic FHIR R4 bundle. The source archive and skipped excerpts stay local. Only reviewed data enters a submission. Survey invitations, phone calls and delivery receipts are simulated. The planner sees aggregate results. Participant or operator input and generated scenario replies are counted separately.
 - Exhibit features include grant withdrawal, stale review detection, idempotent writes, immutable panel draws, clinical test event filtering, multi-dimensional targets, question versioning, opt-outs, and separate reach and response denominators. Sparse community breakdowns are suppressed. The local and hosted stores hold fictional records only.
 
+## RPP avatar export
+
+Run `npm run build:rpp-avatars` to regenerate the [fictional input](fixtures/rpp-demo-people.json) and [grouped export](fixtures/rpp-avatars.json). The export counts each consenting adult once under their latest supported visit reason in the preceding 90 days. It reports contactability separately, so a participant can contribute even if they have no outreach channel. The denominator for the bundled example is 1,418 of the 1,600 fictional people. [Read the sample results](fixtures/rpp-avatar-brief.md).
+
+To use another **synthetic** snapshot from one tenant, include `"synthetic": true`, a `people` array, and a `snapshotAt` ISO date or timestamp with a time zone. The export uses this date for visit and lab lookbacks. It defaults to the demo cutoff of December 3, 2026 at 12:00 UTC when the date is omitted. For a bare array of fictional records, add `--synthetic` to the command.
+
+```sh
+node scripts/build-rpp-avatars.mjs --input path/to/fictional-snapshot.json --output .data/rpp-avatars.json
+```
+
+Each participant needs a stable `id` for deduplication. The export checks adult age and explicit research consent (`consent` or `researchConsent`). If either field is false, it excludes that participant. It summarizes visit reason, age band, borough, barriers, permitted contact channels, and recent chart-confirmed influenza A results. The output contains group counts and shares. Only use fictional data for this pilot.
+
 ## Verify the build
 
 ```sh
