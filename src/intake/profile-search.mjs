@@ -81,7 +81,7 @@ function sampleThread(id,messages) {
 export function sampleProfileArchive() {
   return new Blob([JSON.stringify([
     sampleThread('fictional-home',['My preferred name is Alex Rowan. I am 32 years old.','School: Harbor Night College\nStudent status: yes\nOccupation: library assistant\nWork schedule: rotating','My neighborhood is Harbor Point. Borough: Queens\nMy address is 14 Example Walk.','I live with my sister and share the rent. My family checks in every weekend. I volunteer at the community garden on Sundays.','Language: English\nSelf-identified race: multiracial\nIncome: middle']),
-    sampleThread('fictional-health',['I bought a blood pressure monitor at the pharmacy last month.','I get hives after eating cashews.','Does my rotating schedule affect my sleep? I wake up twice on work nights.','I have bloating after some dairy meals. I keep a food diary to discuss at my next visit.']),
+    sampleThread('fictional-health',['I bought a blood pressure monitor at the pharmacy last month.','I get hives after eating cashews.','Does my rotating schedule affect my sleep? I wake up twice on work nights.','I have bloating after some dairy meals. I keep a food diary to discuss at my next visit.','Reason for visit: Bloating and stomach cramps after meals with dairy, getting worse over the past two months\nSymptom timeline: Started about two months ago, now three to four times a week']),
     sampleThread('fictional-community',['Our bus service stops before evening clinics close.','In my neighborhood the pharmacy closes before the night shift ends.','Reported barriers: Transportation\nReported barriers: Pharmacy hours'])
   ])],{type:'application/json'});
 }

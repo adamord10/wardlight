@@ -46,6 +46,8 @@ async function patientToPlanner({ desktop, phone, origin }) {
   assert(initial.chartFacts.some(f=>f.field==='medicationList'));
   await phone.getByRole('button',{name:/^Load fictional profile/}).click();
   await phone.getByRole('button',{name:'Save profile'}).waitFor();
+  await phone.getByRole('button',{name:/^Load fictional profile/}).click();
+  await phone.getByText(/These facts are already in your draft/).waitFor();
   await phone.getByRole('button',{name:'Show missing fields'}).click();
   await phone.getByRole('heading',{name:'Missing details'}).waitFor();
   await phone.getByRole('button',{name:'Show all fields'}).click();
@@ -59,6 +61,7 @@ async function patientToPlanner({ desktop, phone, origin }) {
   await phone.getByLabel('Chart medication list',{exact:true}).first().fill('Fictional medication list correction');
   await phone.getByRole('button',{name:'Save profile'}).click();
   await phone.getByText('Profile saved',{exact:true}).waitFor();
+  await phone.getByText(/listed in Patient directory/).waitFor();
   const persisted=await phone.evaluate(async()=> (await fetch('/api/profile')).json());
   assert.equal(persisted.version,1);
   assert.equal(persisted.contact,'sms');
@@ -74,6 +77,8 @@ async function patientToPlanner({ desktop, phone, origin }) {
     before.signals.find(s => s.id === 'pharmacy').contributors + 1);
   await desktop.getByRole('link', { name: 'Visit brief', exact: true }).click();
   await desktop.getByRole('heading', { name: 'Needs reconciliation', exact: true }).waitFor();
+  await desktop.getByText('Reason for visit · Fictional example',{exact:true}).waitFor();
+  await desktop.getByText('Symptom timeline · Fictional example',{exact:true}).waitFor();
   await desktop.getByText(correction, { exact: true }).waitFor();
   await desktop.getByText('Fictional medication list correction',{exact:true}).first().waitFor();
   assert.equal(await desktop.getByRole('button',{name:'Save profile'}).count(),0);

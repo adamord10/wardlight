@@ -2,7 +2,7 @@ import {api,badge,btn,cardHead,copyText,empty,errorText,field,h,head,icon,panel,
 import {conversationPassages,pastePassages,readChatGPTFile} from '/src/intake/index.mjs'
 import {extractProfileFacts} from '/src/intake/profile-search.mjs'
 import {openChatGPTReview} from './chatgpt-review.mjs'
-import {availableFacts,mergeProfileFacts,profileEditor,profileSections} from './profile-form.mjs'
+import {availableFacts,mergeProfileFacts,profileEditor,profileSections,sourceName} from './profile-form.mjs'
 
 const option=(name,detail,symbol,fn)=>h('button',{class:'choice',type:'button',onclick:fn},icon(symbol),
   h('span',{},h('strong',{},name),h('small',{},detail)))
@@ -65,11 +65,16 @@ export async function intakePage(ctx){
     mount(profileEditor(view(),defs,{back:start,save,includeContact:withContact&&!personal,personal}))
   }
   function stage(incoming,description){
-    const known=new Set(saved.catalog.map(f=>f.id)),next=mergeProfileFacts(facts,incoming.filter(f=>known.has(f.field)))
+    const known=new Set(saved.catalog.map(f=>f.id)),matches=incoming.filter(f=>known.has(f.field))
+    const next=mergeProfileFacts(facts,matches)
     const count=next.length-facts.length
     facts=next;dirty=dirty||count>0;missingOnly=false
-    message=description+' '+(count===0?'No new profile facts were found.':
-      count+' new '+(count===1?'fact is':'facts are')+' ready. Save profile to keep your changes.')
+    let result='No matching profile facts were found.'
+    if(count>0) result=count+' new '+(count===1?'fact is':'facts are')+' ready. Save profile to keep your changes.'
+    else if(matches.length) result=dirty&&mergeProfileFacts(saved.facts,matches).length>saved.facts.length
+      ? 'These facts are already in your draft. Save profile to keep your changes.'
+      : 'Everything found is already in the saved profile.'
+    message=description+' '+result
     start()
   }
   function receiveDraft(draft){
@@ -98,7 +103,10 @@ export async function intakePage(ctx){
       message&&h('div',{class:'receipt',role:'status'},h('strong',{},message),dirty&&h('div',{class:'actions tight'},
         btn('Save profile',()=>save(facts),'primary','check'),btn('Discard draft',()=>{facts=saved.facts;dirty=false;message='Draft discarded';start()}))),
       h('div',{class:'section-actions profile-toolbar'},h('div',{},h('h2',{},missingOnly?'Missing details':'Profile details'),
-        h('p',{class:'help'},(saved.catalog.length-gaps.length)+' of '+saved.catalog.length+' fields available')),
+        h('p',{class:'help'},(saved.catalog.length-gaps.length)+' of '+saved.catalog.length+' fields available'),
+        !personal&&(dirty||saved.version>0)&&h('p',{class:'help',role:'status'},dirty?h('strong',{},'Unsaved changes. Choose Save profile to keep them.'):
+          [h('strong',{},'✓ Saved to Harbor Hospital'),saved.updatedAt?' · '+new Date(saved.updatedAt).toLocaleString():'',
+            saved.grants?.care?' · listed in Patient directory':' · care sharing is off'])),
         h('div',{class:'actions tight'},btn(missingOnly?'Show all fields':'Show missing fields',()=>{missingOnly=!missingOnly;start()}),
           !personal&&saved.version>0&&current.roles.includes('clinician')&&btn('Open visit brief',()=>ctx.go('brief'),'secondary','brief'))),
       h('div',{class:'profile-sections'},profileSections(profile,{onEdit:editor,missingOnly})))
@@ -224,6 +232,9 @@ export async function briefPage(ctx){
     !profile&&!chart.length&&!findings.length&&panel(empty('Awaiting patient profile','Pair a patient device to collect their fictional intake.')),
     discrepancies.length>0&&panel(cardHead('Needs reconciliation'),discrepancies.map(d=>h('div',{class:'item'},
       h('h3',{},d.label),h('p',{},'Chart · '+d.chart),h('p',{},'Patient · '+d.value)))),
+    profile&&availableFacts(profile,'visitReason').length>0&&panel(cardHead('Reason for visit'),
+      ['visitReason','symptomTimeline'].flatMap(id=>availableFacts(profile,id).map(f=>h('div',{class:'item'},h('h3',{},f.value),
+        h('small',{},(id==='visitReason'?'Reason for visit':'Symptom timeline')+' · '+sourceName(f.source)))))),
     profile&&[panel(cardHead(profile.label||'Patient profile','Saved patient profile')),h('div',{class:'profile-sections'},profileSections(profile))],
     findings.length>0&&panel(cardHead('Patient-reviewed findings'),findings.map(f=>h('div',{class:'item'},h('h3',{},f.label),h('p',{},f.value),
       h('details',{},h('summary',{},'View approved source'),h('blockquote',{},f.quote),h('small',{},[f.reviewSource,f.speaker,f.source,f.locator].filter(Boolean).join(' · ')))))),

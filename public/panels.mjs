@@ -316,7 +316,13 @@ export async function panelPage(ctx) {
         h('p', { class: 'help' }, (sourceLabels[item.summary.spec.source ?? 'all'] ?? 'Patient cohort') + ' · ' + new Date(item.createdAt).toLocaleString() + ' · Seed ' + item.summary.spec.seed),
         details('View frozen distribution',false,()=>{},cellsView(item.summary)),
         h('div', { class: 'actions' }, btn('Use as new draft', () => setDraft(item.summary.spec, item.name + ' · revision'), 'secondary'),
-          btn('Open poll waves', () => openPoll(item.id), 'quiet','waves')))) :
+          btn('Open poll waves', () => openPoll(item.id), 'quiet','waves'),
+          item.releasedWaves ? h('small', { class: 'help' }, 'Kept: a poll wave has been released.') :
+            btn('Delete', async () => {
+              if (!window.confirm('Delete the frozen panel "' + item.name + '"? Draft poll waves that use it are also removed.')) return;
+              await api('panels/' + item.id + '/delete', {});
+              saved = saved.filter(p => p.id !== item.id); drawFrozen(); toast('Frozen panel deleted');
+            }, 'quiet')))) :
         empty('No frozen panels yet', 'Freeze a feasible preview to save your first panel.')));
   }
   drawEditor(); drawFrozen();
