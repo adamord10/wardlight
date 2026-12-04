@@ -24,7 +24,7 @@ Headache is the largest recorded group in this run, at 389 participants. That ma
 - All people and outcomes are synthetic.
 - Visit reason, reported barriers, and influenza test results are generated independently in the fixture. Apparent differences between groups are random demo variation, not evidence that one need causes or predicts another.
 - The list ranks profiles by count only. It does not score clinical usefulness or forecast illnesses or hospitalizations.
-- The current grouping uses `visitReason` because that is the available coded health-need field. When Adam's ingestion output is available, confirm its fields and update the input mapping before treating the output as representative of that dataset.
+- The current grouping uses `visitReason`, the coded health-need field in this fixture. For another synthetic dataset, verify the field mapping and snapshot date before interpreting its counts.
 
 ## Files
 

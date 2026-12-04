@@ -61,7 +61,15 @@ The first hosted release is owner-private. When the roster is ready, grant the i
 
 ## RPP avatar export
 
-Run `npm run build:rpp-avatars` to create `fixtures/rpp-demo-people.json` and `fixtures/rpp-avatars.json` from the deterministic 1,600-person synthetic pool. The avatar file groups research-consented participants into broad health-need profiles based on recent coded visit reason (headache, cough, routine, or no recent coded reason). It summarizes age band, borough, reported barriers, contactability, and recent positive influenza A for each profile; profiles are ranked by participant count. Person IDs are used only to remove duplicate rows and are not exported. To process a later JSON array or an object containing a `people` array, run `node scripts/build-rpp-avatars.mjs --input path/to/people.json --output fixtures/rpp-avatars.json`. The input fields used are `id`, `consent` or `researchConsent`, `visitReason`, `age`, `area` or `borough`, `barriers`, `channels`, and optionally `labResult`. This output is descriptive and does not make prediction claims. See [the avatar handoff brief](fixtures/rpp-avatar-brief.md) for a ready-to-present summary of the synthetic run.
+Run `npm run build:rpp-avatars` to regenerate the [fictional input](fixtures/rpp-demo-people.json) and [grouped export](fixtures/rpp-avatars.json). The export counts each consenting adult once under their latest supported visit reason in the preceding 90 days. It reports contactability separately, so a participant can contribute even if they have no outreach channel. The denominator for the bundled example is 1,418 of the 1,600 fictional people. [Read the sample results](fixtures/rpp-avatar-brief.md).
+
+To use another **synthetic** snapshot from one tenant, include `"synthetic": true`, a `people` array, and a `snapshotAt` ISO date or timestamp with a time zone. The export uses this date for visit and lab lookbacks. It defaults to the demo cutoff of December 3, 2026 at 12:00 UTC when the date is omitted. For a bare array of fictional records, add `--synthetic` to the command.
+
+```sh
+node scripts/build-rpp-avatars.mjs --input path/to/fictional-snapshot.json --output .data/rpp-avatars.json
+```
+
+Each participant needs a stable `id` for deduplication. The export checks adult age and explicit research consent (`consent` or `researchConsent`). If either field is false, it excludes that participant. It summarizes visit reason, age band, borough, barriers, permitted contact channels, and recent chart-confirmed influenza A results. The output contains group counts and shares. Only use fictional data for this pilot.
 
 ## Verify the build
 
