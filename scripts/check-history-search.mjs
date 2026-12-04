@@ -76,6 +76,7 @@ async function pairedPage(browser,origin) {
   await toggle.waitFor();
   assert.equal(await toggle.evaluate(summary=>summary.parentElement.open),false);
   assert.equal(await page.getByRole('button',{name:/^Use ChatGPT context/i}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/^Open Adam’s demo/}).count(),1);
   assert.equal(await page.getByRole('button',{name:/^Search chat history/i}).count(),0);
   await toggle.focus();
   await page.keyboard.press('Enter');
@@ -87,17 +88,17 @@ async function sampleRun(browser,origin) {
   const {page,context,requests,pageErrors} = await pairedPage(browser,origin);
   try {
     const start = requests.length;
-    await page.getByRole('button',{name:/^Load fictional profile/i}).click();
+    await page.getByRole('button',{name:/^Open Adam’s demo/i}).click();
     await page.getByRole('button',{name:'Save profile'}).waitFor();
-    await page.locator('[data-field="displayName"]').getByText('Alex Rowan',{exact:true}).waitFor();
-    await page.locator('[data-field="allergies"]').getByText(/hives/).first().waitFor();
-    await page.locator('[data-field="communityProblems"]').getByText(/bus service/).first().waitFor();
+    await page.locator('[data-field="displayName"]').getByText('Adam',{exact:true}).waitFor();
+    await page.locator('[data-field="visitReason"]').getByText(/suspects.*Achilles/).first().waitFor();
+    await page.locator('[data-field="school"]').getByText(/Brigham Young/).first().waitFor();
     const sampleValues=await page.locator('.fact-value p').allTextContents();
     assertDeviceOnly(requests.slice(start),origin,sampleValues.filter(s=>s.length>20));
     const stored=await page.evaluate(async()=> (await fetch('/api/profile')).json());
     assert.equal(stored.version,0);
     assert.deepEqual(pageErrors,[]);
-    console.log('Passed mobile local sample extraction across personal, health and community fields.');
+    console.log('Passed the local Adam demo without a ChatGPT connection or a write before Save.');
   } finally { await context.close(); }
 }
 
@@ -133,6 +134,7 @@ async function uploadedArchive(browser,origin) {
     assert(profile.facts.some(f=>f.field==='occupation'&&f.evidence.excerpt===work));
     assert(!writes[0].body.includes('"mapping"'));
     await page.getByRole('button',{name:'Open visit brief'}).click();
+    await page.locator('[data-topic="medication"] > summary').click();
     await page.locator('[data-field="allergies"]').getByText(approved,{exact:true}).first().waitFor();
     assert.deepEqual(pageErrors,[]);
     console.log('Passed three-thread archive, sentence and branch privacy, one explicit save, and clinician source provenance.');

@@ -23,6 +23,7 @@ export async function personalProfile(db, identity, keyHex, method, body) {
     return JSON.parse(new TextDecoder().decode(bytes));
   };
   if (method === 'GET') return view(await readCurrent(),version,current?.updated_at ?? null);
+  demand(!Object.hasOwn(body,'fixture'),422,'A fictional case cannot be saved as a private profile.');
   demand(Number.isSafeInteger(body.expectedVersion) && body.expectedVersion >= 0,422,'A profile version is required.');
   const facts = normalizeProfileFacts(body.facts,[]);
   demand(facts.every(f=>['patient','chatgpt','archive'].includes(f.source)),422,'Use your own stated details or your own ChatGPT context in My private profile.');

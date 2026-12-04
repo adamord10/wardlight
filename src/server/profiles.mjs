@@ -1,5 +1,6 @@
 import { demoScope, chartForVisit, researchFeatures } from '../intake/index.mjs';
 import { profileFields, profileSources } from '../intake/profile.mjs';
+import { adamDemoId } from '../intake/adam-demo.mjs';
 import { demand, digest } from './core.mjs';
 
 const fields=new Map(profileFields.map(field=>[field.id,field]));
@@ -112,11 +113,13 @@ function detail(id,source,facts,chartFacts,meta) {
 }
 export function enteredDetail(state,key,slot=patientSlot(state,key)) {
   const facts=slot.profile?.facts??legacyFacts(slot);
-  return detail(key,'entered',facts,chartForProfile(state,key),{version:slot.profileVersion??0,updatedAt:slot.updatedAt??null,
+  const fixture=slot.profile?.fixture;
+  return detail(key,'entered',facts,fixture?[]:chartForProfile(state,key),{...(fixture?{fixture}:{}),version:slot.profileVersion??0,updatedAt:slot.updatedAt??null,
     grants:effectiveGrants(slot),contact:slot.contact??null});
 }
 export function saveProfile(state,key,body) {
-  demand(plain(body)&&Object.keys(body).every(k=>['facts','expectedVersion','idempotencyKey','grants','contact'].includes(k)),422,'Invalid profile submission.');
+  demand(plain(body)&&Object.keys(body).every(k=>['facts','expectedVersion','idempotencyKey','grants','contact','fixture'].includes(k))&&
+    (body.fixture===undefined||body.fixture===adamDemoId),422,'Invalid profile submission.');
   const slot=patientSlot(state,key,true),version=slot.profileVersion??0;
   const receipt=body.idempotencyKey;
   if(receipt!==undefined)demand(validText(receipt,128)&&/^[a-zA-Z0-9._-]+$/.test(receipt),422,'Invalid profile submission key.');
@@ -126,7 +129,8 @@ export function saveProfile(state,key,body) {
     return enteredDetail(state,key,slot);
   }
   demand(Number.isInteger(body.expectedVersion)&&body.expectedVersion===version,409,'This profile changed. Refresh before saving.');
-  const chart=chartForProfile(state,key),facts=normalizeProfileFacts(body.facts,chart);
+  const fixture=slot.profile?.fixture??body.fixture;
+  const facts=normalizeProfileFacts(body.facts,fixture?[]:chartForProfile(state,key));
   const grants=effectiveGrants(slot);
   if(body.grants!==undefined){
     demand(plain(body.grants)&&typeof body.grants.care==='boolean'&&typeof body.grants.research==='boolean',422,'Invalid sharing choices.');
@@ -136,7 +140,7 @@ export function saveProfile(state,key,body) {
     demand(body.contact===null||body.contact==='none'||channelIds.includes(body.contact),422,'Invalid recontact channel.');
     slot.contact=channelIds.includes(body.contact)?body.contact:null;
   }
-  slot.profile={facts,grants};slot.profileVersion=version+1;slot.updatedAt=new Date().toISOString();
+  slot.profile={facts,grants,...(fixture?{fixture}:{})};slot.profileVersion=version+1;slot.updatedAt=new Date().toISOString();
   if(receipt)(slot.profileReceipts??=[]).push({key:receipt,digest:hash});
   return enteredDetail(state,key,slot);
 }
@@ -180,7 +184,8 @@ export function enteredFrame(state,key,slot) {
   const consent=effectiveGrants(slot).research && !state.withdrawn.includes(key);
   if(!consent)return {id:key,tenantId:frameTenant,consent:false,channels:[],age:null,area:null,barriers:[],labResult:[],visitReason:[]};
   const facts=slot.profile?.facts??[];
-  const legacy=slot.record?researchFeatures(slot.record,visitScope(state,key)):{barriers:[]};
+  const usePriorVisit=!slot.profile?.fixture;
+  const legacy=slot.record&&usePriorVisit?researchFeatures(slot.record,visitScope(state,key)):{barriers:[]};
   const barriers=new Set(legacy.barriers);
   for(const raw of values(facts,'barriers')){const category=acceptedOption('barriers',raw);if(category)barriers.add(category)}
   for(const issue of values(facts,'communityProblems')){
@@ -190,8 +195,9 @@ export function enteredFrame(state,key,slot) {
       for(const [tag,re] of Object.entries(tagWords))if(re.test(clause))barriers.add(tag);
     }
   }
-  const area=acceptedOption('area',first(facts,'area'))??slot.researchProfile?.area??null;
-  const age=first(facts,'age')??slot.researchProfile?.age??null;
+  const priorDemographics=usePriorVisit?slot.researchProfile:null;
+  const area=acceptedOption('area',first(facts,'area'))??priorDemographics?.area??null;
+  const age=first(facts,'age')??priorDemographics?.age??null;
   const visitReason=[];
   for(const fact of facts.filter(f=>f.field==='visitReason')){
     const text=fact.value.toLowerCase().trim(), code={headache:'headache',headaches:'headache',cough:'cough',routine:'routine','routine visit':'routine'}[text];

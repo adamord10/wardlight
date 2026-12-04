@@ -21,9 +21,9 @@ The Node server stores rehearsal work in `.data/wardlight.sqlite`. The default p
 
 | Time | Presenter action |
 | --- | --- |
-| First minute | Open **Visit intake**, start the fictional visit and choose **Use ChatGPT context**. Send the displayed request in ChatGPT and return to the draft. For a rehearsal with sample data, expand **Other ways to add information** and choose **Load fictional profile**. |
-| Second minute | Open the home, school and health sections. Read a fact with its source and context. Use **Show missing fields** and add one detail from the patient. |
-| Third minute | Choose **Save profile**. Open **Patient directory**, select **Entered intakes** and find the saved person. Select **Seeded examples** to explore the 1,600 fictional patients. |
+| First minute | Open **Visit intake**, start the fictional visit and choose **Use ChatGPT context**. Run the displayed Wardlight request in ChatGPT or choose **Review Adam’s demo here**. For an offline rehearsal, choose **Open Adam’s demo**. |
+| Second minute | Review Adam’s reported Achilles concern, sleep, purchases, school and household. Expand a fact to read its supporting detail, or edit it before saving. |
+| Third minute | Choose **Save profile**, then **Open visit brief** in the facilitator workspace. Expand a topic to show the clinician the saved context. If you paired a patient phone, use the clinician’s device for the brief. |
 | Fourth minute | Open **Panel builder**, switch its population to **Entered intakes**, set a feasible size, preview and freeze the panel. |
 | Fifth minute | Open a prepared poll wave or the community signals page. Show the difference between one person's reported access problem and a published group count. |
 
@@ -31,13 +31,13 @@ A visitor who signs in from the base URL starts a separate demo workspace. To co
 
 ## ChatGPT and other sources
 
-**Use ChatGPT context** prepares a short-lived handoff for the current profile. Send its request to Wardlight in ChatGPT. The tool accepts up to 80 field values with supporting context, including school, work, neighborhood, family, medical purchases, symptoms, health questions and community concerns. It works before anyone has given a reason for the visit. Race and finances are recorded from stated information. ChatGPT chooses relevant information from the conversation and memories available to it. Signing in does not give Wardlight an account-wide transcript API. [ChatGPT Memory](https://help.openai.com/en/articles/8590148-memory-in-chatgpt)
+**Use ChatGPT context** prepares a short-lived handoff for the current profile. In a fictional visit, every visitor gets the same scripted Adam case. Its health purchases, sleep history and injury narrative include illustrative detail. The profile labels these facts as fictional. Each visitor can make changes in their own intake before saving.
 
-Open the short review link or choose **Open my draft** in the original tab. Fill gaps and correct the result, then choose **Save profile**. A connection lasts ten minutes and a prepared draft lasts up to five minutes. **Enable a fresh draft** replaces an expired handoff. Earlier versions of the plugin can finish their short fictional drafts. Use a fresh ChatGPT conversation with the refreshed Wardlight plugin to get the structured profile.
+Open the short review link or choose **Open my draft** in the original tab. A connection lasts ten minutes. Once prepared, a review link can be opened once, within five minutes or the remaining connection time, whichever is shorter. If the link has expired or was already used, **Continue with Adam’s demo** reopens the scripted case. Choose **Save profile** to keep the intake.
 
 **Search chat history** indexes an export ZIP or conversation JSON in the browser. It looks for stated details on supported active branches, retains the author and locator, and shows coverage. **Import selected chats** lets you select a specific thread and branch. **Patient form** supports manual completion. The demo displays available chart fields with their source. An authorized hospital record integration would be needed to fill gaps from a live hospital system.
 
-**My private profile** is a separate hosted destination for the configured owner. It supports personal ChatGPT drafts, local archive imports and manual entry. The verified Sites email and identity gate the endpoint. Facts are encrypted with AES-GCM in a separate D1 table. The shared patient directory, panel and simulated chart use the fictional workspace. Preserve the deployment's key when redeploying to retain access to previously saved private profiles.
+**My private profile** is a separate hosted destination for the configured owner. It supports personal ChatGPT drafts, local archive imports and manual entry. For a private draft, ChatGPT supplies up to 80 facts from the conversation and any remembered context available to it. Wardlight receives these submitted fields. The verified Sites email and identity gate the endpoint. Facts are encrypted with AES-GCM in a separate D1 table. The shared patient directory, panel and simulated chart use the fictional workspace. Preserve the deployment's key when redeploying to retain access to previously saved private profiles. [ChatGPT Memory](https://help.openai.com/en/articles/8590148-memory-in-chatgpt)
 
 ## Hosting and pilot access
 

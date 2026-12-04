@@ -4,6 +4,7 @@ import {profileFields} from './profile.mjs';
 // Read only active branches and statements made by the speaker. Keep a question in
 // its original wording so an allergy question never becomes a recorded allergy.
 const fields = new Map(profileFields.flatMap(f=>[[f.id.toLowerCase(),f],[f.label.toLowerCase(),f]]));
+fields.set('food concerns',fields.get('food')); // Earlier exports used this label.
 const rules = [
   ['displayName',/^my (?:preferred )?name is (.+)$/i],
   ['age',/\bI(?: am|'m) (\d{1,3})(?: years? old|\s+years? of age)\b/i],

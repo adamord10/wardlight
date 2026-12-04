@@ -4,6 +4,9 @@ import {panelPage} from './panels.mjs'
 import {patientsPage} from './patients.mjs'
 import {wavesPage,inboxPage,signalsPage,surveyPage} from './polls.mjs'
 import {openChatGPTDraft,openChatGPTReview} from './chatgpt-review.mjs'
+import {profileSections} from './profile-form.mjs'
+import {profileFields} from '/src/intake/profile.mjs'
+import {adamDemoFacts} from '/src/intake/adam-demo.mjs'
 
 const pages = {
   overview:['Overview','overview','planner'], intake:['Visit intake','intake','patient'], brief:['Visit brief','brief','clinician'], patients:['Patient directory','group','clinician'], 'my-profile':['My private profile','intake',null],
@@ -93,7 +96,7 @@ function teamPage(){const roles=select([['clinician','Clinician · assigned visi
       },'primary','plus')),invitation),
     panel(cardHead('Patient device','Patients join through a separate visit link and check-in code.'),btn('Pair a phone',openPair,'secondary','qr')))}
 function guidePage(ctx){return h('div',{class:'stack'},head('Demo guide','A five-minute pre-visit intake with a fictional patient.'),
-  panel(cardHead('Build the profile'),h('ol',{},h('li',{},'Open Visit intake and start the fictional visit.'),h('li',{},'Use ChatGPT context, search the fictional chat history, or enter details yourself. The reason for the visit can stay unknown.'),h('li',{},'Review the profile, add missing information and save. Each item has a source and space for context.')),btn('Open visit intake',()=>ctx.go('intake'),'primary')),
+  panel(cardHead('From intake to clinician brief'),h('ol',{},h('li',{},'Open Visit intake and start the fictional visit.'),h('li',{},ctx.session.chatgptHandoff?'Choose Use ChatGPT context. Run Wardlight in ChatGPT or choose Review Adam’s demo here.':'Choose Open Adam’s demo to review the scripted case.'),h('li',{},'Review the details and choose Save profile. Open the visit brief and expand the injury details to read Adam’s account of the boot and rehab.')),btn('Open visit intake',()=>ctx.go('intake'),'primary')),
   panel(cardHead('Find the patient and build a panel'),h('p',{},'In Patient directory, choose Entered intakes for saved profiles in this workspace. Seeded examples shows the fictional population. In Panel builder, choose Entered intakes to draw from the people who completed intake here.'),h('div',{class:'actions'},btn('Patient directory',()=>ctx.go('patients')),btn('Panel builder',()=>ctx.go('panels')))))}
 async function boot(){
   const params=new URLSearchParams(location.search)
@@ -109,8 +112,11 @@ async function boot(){
       schedule()
     }catch(err){
       app.replaceChildren(h('main',{id:'main',class:'standalone'},brand(),panel(head('ChatGPT draft unavailable',errorText(err)),
-        h('p',{},'If you still have the original Wardlight tab open, choose Open my draft there. You can also enable a fresh draft for this visit.'),
-        h('div',{class:'actions'},h('a',{href:personal?'/?draft-setup=1#my-profile':'/?draft-setup=1#intake',class:'btn primary'},'Return to ChatGPT setup'),h('a',{href:'/',class:'btn secondary'},'Return to intake')))))
+        h('p',{},personal?'Return to your private profile to check for saved details or request a fresh draft.':'You can open Adam’s scripted profile in your own demo visit or request a fresh link in ChatGPT.'),
+        h('div',{class:'actions'},
+          !personal&&h('a',{href:'/?demo=adam#intake',class:'btn primary'},'Continue with Adam’s demo'),
+          h('a',{href:personal?'/?draft-setup=1#my-profile':'/?draft-setup=1#intake',class:personal?'btn primary':'btn secondary'},'Return to ChatGPT setup'),
+          h('a',{href:personal?'/#my-profile':'/#intake',class:'btn secondary'},personal?'Open my private profile':'Return to intake')))))
     }
     return
   }
@@ -129,6 +135,18 @@ async function boot(){
     app.replaceChildren(h('main',{id:'main',class:'standalone'},brand(),panel(head('Pair your visit','Harbor Hospital · Fictional patient check-in'),field('Check-in code',code,'Your demo facilitator has the code.'),h('div',{class:'actions'},confirm),feedback)));return
   }
   session=await api('session')
+  if(params.get('demo')==='adam'){
+    if(!session.roles.includes('patient')){
+      const sample={catalog:profileFields,facts:adamDemoFacts(),chartFacts:[]}
+      app.replaceChildren(h('main',{id:'main',class:'workspace stack'},brand(),
+        head('Adam’s fictional profile','Read-only demo for your '+(roleNames[session.role]??'staff').toLowerCase()+' role.',
+          h('a',{href:'/',class:'btn secondary'},'Return to workspace')),
+        h('div',{class:'profile-sections'},profileSections(sample))))
+      return
+    }
+    shared.openAdamDemo=true
+    history.replaceState(null,'','/#intake')
+  }
   if(params.get('profile')==='personal' && session.personalProfile) history.replaceState(null,'','/#my-profile')
   if(params.get('draft-setup')==='1'){shared.recoverChatGPT=true;history.replaceState(null,'',location.hash==='#my-profile'&&session.personalProfile?'/#my-profile':'/#intake')}
   window.addEventListener('hashchange',schedule)

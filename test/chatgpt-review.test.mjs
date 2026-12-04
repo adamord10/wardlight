@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { openChatGPTDraft, openChatGPTReview } from '../public/chatgpt-review.mjs';
+import { adamDemoFacts, adamDemoId } from '../src/intake/adam-demo.mjs';
 
 const rawKey = Uint8Array.from({length:32}, (_,i) => i);
 const iv = Uint8Array.from({length:12}, (_,i) => 220+i);
@@ -134,5 +135,17 @@ test('structured drafts support detailed context and stay in their selected dest
   const calls = mockRedeem(t,response);
   assert.deepEqual(await openChatGPTReview(code,'personal'),{mode:'personal',facts});
   assert.deepEqual(calls[0],{code,mode:'personal'});
+  await assert.rejects(openChatGPTReview(code),/unrecognized format/i);
+});
+
+test('the scripted draft retains its source only in the fictional visit', async t => {
+  const facts = adamDemoFacts();
+  const draft = {mode:'demo',fixture:adamDemoId,facts};
+  let response = await envelope(encodedJson(draft));
+  mockRedeem(t,()=>Response.json(response));
+  assert.deepEqual(await openChatGPTReview(code),draft);
+  response = await envelope(encodedJson({...draft,mode:'personal'}));
+  await assert.rejects(openChatGPTReview(code,'personal'),/unrecognized format/i);
+  response = await envelope(encodedJson({...draft,fixture:'unknown'}));
   await assert.rejects(openChatGPTReview(code),/unrecognized format/i);
 });

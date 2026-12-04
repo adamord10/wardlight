@@ -27,7 +27,7 @@ async function readPublic(directory) {
   }
 }
 await readPublic(join(root,'public'));
-for (const file of ['index.mjs','sources.mjs','review.mjs','brief.mjs','auto-search.mjs','profile.mjs','profile-search.mjs','profile-draft.mjs']) {
+for (const file of ['index.mjs','sources.mjs','review.mjs','brief.mjs','auto-search.mjs','profile.mjs','profile-search.mjs','profile-draft.mjs','adam-demo.mjs']) {
   await register('/src/intake/' + file, join(root,'src','intake',file));
 }
 await mkdir(join(dist,'server'),{recursive:true});

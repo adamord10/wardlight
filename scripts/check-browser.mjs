@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { createDemoServer } from '../src/server/main.mjs';
+import { adamDemoFacts, adamDemoId } from '../src/intake/adam-demo.mjs';
 async function openBrowser() {
   if (process.env.BROWSER_PATH) {
     return chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
@@ -45,18 +46,14 @@ async function patientToPlanner({ desktop, phone, origin }) {
   assert.equal(initial.version,0);
   assert(initial.chartFacts.some(f=>f.field==='medicationList'));
   const alternatives=phone.locator('summary').filter({hasText:'Other ways to add information'});
-  await alternatives.click();
-  await phone.getByRole('button',{name:/^Load fictional profile/}).click();
-  await phone.getByRole('button',{name:'Save profile'}).waitFor();
-  await alternatives.click();
-  await phone.getByRole('button',{name:/^Load fictional profile/}).click();
-  await phone.getByText(/These facts are already in your draft/).waitFor();
   await phone.getByRole('button',{name:'Show missing fields'}).click();
   await phone.getByRole('heading',{name:'Missing details'}).waitFor();
   await phone.getByRole('button',{name:'Show all fields'}).click();
   await alternatives.click();
   await phone.getByRole('button',{name:/^Patient form/}).click();
   const correction='The fictional patient has trouble collecting a prescription after work.';
+  await phone.getByLabel('Reason for visit',{exact:true}).first().fill('Discuss a prescription refill');
+  await phone.getByLabel('Symptom timeline',{exact:true}).first().fill('Started this week');
   await phone.getByLabel('Additional visit context',{exact:true}).first().fill(correction);
   await phone.getByLabel('Age',{exact:true}).first().fill('37');
   await phone.getByLabel('Borough',{exact:true}).first().selectOption('queens');
@@ -70,7 +67,7 @@ async function patientToPlanner({ desktop, phone, origin }) {
   assert.equal(persisted.version,1);
   assert.equal(persisted.contact,'sms');
   assert(persisted.facts.some(f=>f.value===correction&&f.source==='patient'));
-  assert(persisted.facts.some(f=>f.source==='sample'));
+  assert.equal(persisted.fixture,undefined);
   assert(persisted.conflicts.some(c=>c.field==='medicationList'));
 
   await dialog.getByRole('button', { name: 'Close' }).click();
@@ -81,12 +78,16 @@ async function patientToPlanner({ desktop, phone, origin }) {
     before.signals.find(s => s.id === 'pharmacy').contributors + 1);
   await desktop.getByRole('link', { name: 'Visit brief', exact: true }).click();
   await desktop.getByRole('heading', { name: 'Needs reconciliation', exact: true }).waitFor();
-  await desktop.getByText('Reason for visit · Fictional example',{exact:true}).waitFor();
-  await desktop.getByText('Symptom timeline · Fictional example',{exact:true}).waitFor();
-  await desktop.getByText(correction, { exact: true }).waitFor();
-  await desktop.getByText('Fictional medication list correction',{exact:true}).first().waitFor();
+  const visit=desktop.locator('details[data-topic="visit"]');
+  await visit.locator('summary').click();
+  await visit.locator('.brief-entry').filter({hasText:'Reason for visit'}).getByText('Patient entry',{exact:true}).first().waitFor();
+  await visit.locator('.brief-entry').filter({hasText:'Symptom timeline'}).getByText('Patient entry',{exact:true}).first().waitFor();
+  await visit.getByText(correction, { exact: true }).waitFor();
+  const medication=desktop.locator('details[data-topic="medication"]');
+  await medication.locator('summary').click();
+  await medication.locator('.brief-entry').getByText('Fictional medication list correction',{exact:true}).waitFor();
   assert.equal(await desktop.getByRole('button',{name:'Save profile'}).count(),0);
-  console.log('Passed paired mobile profile, local imports, corrected fields, chart reconciliation and planner aggregate increment.');
+  console.log('Passed paired mobile profile, corrected fields, chart reconciliation and planner aggregate increment.');
 }
 
 async function panelToSurvey({ desktop, workstation }) {
@@ -173,12 +174,73 @@ async function testThreeDeviceHandoff({owner, clinician, patient, origin}) {
 
   await dialog.getByRole('button', {name:'Close'}).click();
   await clinician.reload();
-  await clinician.getByText(answer, {exact:true}).first().waitFor();
+  await clinician.locator('details[data-topic="visit"] summary').getByText(answer, {exact:true}).waitFor();
   const clinicianSession = await clinician.evaluate(async () => (await (await fetch('/api/session')).json()));
   assert.equal(clinicianSession.role, 'clinician');
   assert.deepEqual(clinicianSession.roles, ['clinician']);
   assert.equal(clinicianSession.owner, false);
   console.log('Passed three simulated local identities: owner invited clinician, clinician paired a patient, and the care-only brief reached the assigned clinician.');
+}
+
+async function testTargetedBrief({clinician,patient,origin,browser}) {
+  async function save(path,context,data) {
+    const response=await context.request.post(origin+'/api/'+path,{data});
+    assert.equal(response.ok(),true,path+' returned '+response.status());
+    return response.json();
+  }
+  const device=patient.context();
+  const saved=await (await device.request.get(origin+'/api/profile')).json();
+  const facts=adamDemoFacts();
+  const adam=await save('profile',device,{expectedVersion:saved.version,facts,fixture:adamDemoId});
+  const otherDevice=await browser.newContext();
+  try {
+    const invite=await save('visits',clinician.context(),{});
+    await save('pair',otherDevice,{token:invite.token,verificationCode:invite.verificationCode});
+    await save('profile',otherDevice,{expectedVersion:0,facts:[{field:'displayName',source:'patient',value:'Different fictional visit'}]});
+    const latest=await (await clinician.context().request.get(origin+'/api/brief')).json();
+    assert.equal(latest.profile.label,'Different fictional visit');
+
+    const href=origin+'/#brief?patientId='+encodeURIComponent(adam.id);
+    await clinician.goto(href);
+    await clinician.getByRole('heading',{name:'Adam',exact:true}).waitFor();
+    assert.equal(await clinician.getByText('Different fictional visit',{exact:true}).count(),0);
+    await clinician.locator('[data-topic="visit"] summary').getByText(facts.find(f=>f.field==='visitReason').value,{exact:true}).waitFor();
+    const recoverySummary=clinician.locator('[data-topic="mobility"] summary');
+    for(const field of ['symptomTimeline','rehabilitation']) await recoverySummary.getByText(facts.find(f=>f.field===field).value,{exact:true}).waitFor();
+    const topicFor={symptoms:'mobility',symptomTimeline:'mobility',rehabilitation:'mobility',sleep:'sleep',exercise:'routines',
+      food:'routines',purchases:'routines',school:'work',employer:'work',household:'home'};
+    for(const id of new Set(Object.values(topicFor))) {
+      const topic=clinician.locator('[data-topic="'+id+'"]');
+      const toggle=topic.locator('summary');
+      await toggle.focus();await toggle.press('Enter');
+      for(const fact of facts.filter(f=>topicFor[f.field]===id)) {
+        const entry=topic.locator('.brief-entry').filter({has:clinician.getByText(fact.value,{exact:true})});
+        await entry.getByText(fact.context,{exact:true}).waitFor();
+        await entry.getByText('Fictional example',{exact:true}).waitFor();
+      }
+      await toggle.press('Space');
+      assert.equal(await topic.getAttribute('open'),null);
+    }
+    await clinician.locator('details.brief-missing > summary').click();
+    await clinician.locator('details.brief-missing').getByText('Tests and results',{exact:true}).waitFor();
+    assert.equal(await clinician.getByRole('heading',{name:'Chart evidence',exact:true}).count(),0);
+
+    const editedSleep={field:'sleep',value:'Six hours on early mornings',source:'patient',context:{timing:'Only during the early shift'},
+      evidence:{speaker:'patient',excerpt:'I get six hours when I start early.',locator:'Fictional rehearsal note 4',sourceDate:'2026-12-01'}};
+    await save('profile',device,{expectedVersion:adam.version,facts:[...facts.filter(f=>f.field!=='sleep'),editedSleep]});
+    await clinician.reload();
+    const sleep=clinician.locator('[data-topic="sleep"]');
+    await sleep.locator('summary').getByText(editedSleep.value,{exact:true}).waitFor();
+    await sleep.locator('summary').click();
+    for(const text of [editedSleep.context.timing,'Patient entry',editedSleep.evidence.excerpt]) await sleep.locator('.brief-entry').getByText(text,{exact:true}).waitFor();
+    assert.match(await sleep.innerText(),/Fictional rehearsal note 4 · 2026-12-01/);
+    assert.equal(await sleep.getByText(facts.find(f=>f.field==='sleep').value,{exact:true}).count(),0);
+    await save('withdraw',device,{purpose:'care'});
+    await clinician.reload();
+    await clinician.getByRole('heading',{name:'Visit unavailable',exact:true}).waitFor();
+    assert.equal(await clinician.locator('.brief-topic').count(),0);
+    console.log('Passed patient-specific saved brief, keyboard topic details, unverified boot and injury history, saved corrections with evidence, and withdrawal.');
+  } finally {await otherDevice.close();}
 }
 
 const browser = await openBrowser();
@@ -205,6 +267,7 @@ try {
     pilot.push(await context.newPage());
   }
   await testThreeDeviceHandoff({owner:pilot[0], clinician:pilot[1], patient:pilot[2], origin});
+  await testTargetedBrief({clinician:pilot[1],patient:pilot[2],origin,browser});
   assert.deepEqual(pageErrors, []);
 } finally {
   await browser.close();

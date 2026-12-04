@@ -243,7 +243,8 @@ export async function route(store, method, pathname, query, body, token, setSess
     if(target)demand(selected,404,'This visit is unavailable.');
     if(!selected)return { findings:[],chart:[],followup:null,discrepancies:[],version:0,profile:null };
     const [key,slot]=selected,scope=visitScope(state,key);
-    return {...buildBrief(slot.record,scope,slot.followup),version:slot.record?.version??slot.profileVersion??0,profile:enteredDetail(state,key,slot)};
+    const record=slot.profile?.fixture?null:slot.record;
+    return {...buildBrief(record,scope,slot.followup),version:record?.version??slot.profileVersion??0,profile:enteredDetail(state,key,slot)};
   }
   if (pathname === '/api/catalog' && method === 'GET') { inRole(session, 'planner', 'admin'); return {...catalog,cohorts:cohorts(state)}; }
   if (pathname === '/api/signals' && method === 'GET') {

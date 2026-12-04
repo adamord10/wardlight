@@ -45,7 +45,7 @@ export default {
       if (url.pathname === '/mcp') {
         demand(request.method === 'POST',405,'Use POST for this endpoint.');
         const body = await readBody(request);
-        return json(await handleMcp(body,identity,() => d1Transaction(env.DB,identity),allowPersonal));
+        return json(await handleMcp(body,identity,() => d1Transaction(env.DB,identity),allowPersonal,url.origin));
       }
       if (!url.pathname.startsWith('/api/')) {
         demand(['GET','HEAD'].includes(request.method), 405, 'Method unavailable.');

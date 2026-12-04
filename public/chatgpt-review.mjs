@@ -1,4 +1,5 @@
 import { normalizeDraftFacts, maxProfileBytes } from '../src/intake/profile-draft.mjs';
+import { adamDemoId } from '../src/intake/adam-demo.mjs';
 import { api } from './ui.mjs';
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -59,7 +60,12 @@ async function decryptStatements(subtle, rawKey, iv, ciphertext, mode) {
   } catch { throw invalidDraft(); }
   if (statements && typeof statements === 'object' && !Array.isArray(statements)) {
     if (statements.mode !== mode || !['demo','personal'].includes(mode)) throw invalidDraft();
-    try { return {mode, facts:normalizeDraftFacts(statements.facts)}; }
+    const fixture = statements.fixture;
+    if (fixture !== undefined && (mode !== 'demo' || fixture !== adamDemoId)) throw invalidDraft();
+    try {
+      const facts = normalizeDraftFacts(statements.facts,{fixture});
+      return fixture ? {mode,fixture,facts} : {mode,facts};
+    }
     catch { throw invalidDraft(); }
   }
   if (mode !== 'demo') throw invalidDraft();

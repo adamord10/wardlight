@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import { createReviewLink, permitHandoff, redeemReviewLink } from './chatgpt-handoff.mjs';
 import {canOpenPersonalProfile, personalProfile} from './personal-profile.mjs';
 import { handleMcp } from './mcp.mjs';
+import { adamDemoFacts,adamDemoId } from '../src/intake/adam-demo.mjs';
+import { normalizeDraftFacts } from '../src/intake/profile-draft.mjs';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
@@ -172,8 +174,8 @@ test('short review links and the browser resume code share one encrypted, patien
   const grant = options => run('patient',tx=>permitHandoff(tx,'patient',origin,options));
   const redeem = (code,principal='patient') => run(principal,tx=>redeemReviewLink(tx,principal,{code}));
   const statements = ['A fictional patient reported a headache after waking.'];
-  const prepare = () => handleMcp({jsonrpc:'2.0',id:1,method:'tools/call',
-    params:{name:'prepare_visit_review',arguments:{statements,synthetic:true}}},'patient',()=>d1Transaction(db,'patient'));
+  const prepare = (args={statements,synthetic:true}) => handleMcp({jsonrpc:'2.0',id:1,method:'tools/call',
+    params:{name:'prepare_visit_review',arguments:args}},'patient',()=>d1Transaction(db,'patient'));
   const parseUrl = rpc => new URL(rpc.result.content[0].text.match(/\]\((https:[^)]+)\)/)[1]);
 
   // A current browser may upgrade an untouched old-format permit after deployment.
@@ -212,15 +214,77 @@ test('short review links and the browser resume code share one encrypted, patien
   const iv = Buffer.from(envelope.iv,'base64url');
   const ciphertext = Buffer.from(envelope.ciphertext,'base64url');
   const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ciphertext);
-  assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)),statements);
+  const expectedDraft={mode:'demo',fixture:adamDemoId,facts:adamDemoFacts()};
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)),expectedDraft);
   ciphertext[0] ^= 1;
   await assert.rejects(crypto.subtle.decrypt({name:'AES-GCM',iv},key,ciphertext));
   await assert.rejects(redeem(replaced.resumeCode),{status:410});
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM wl_chatgpt_handoffs').get().n,0);
+  // Both newly advertised and cached tool schemas produce the same authored, source-labelled fixture.
+  for(const request of [{mode:'demo'},{mode:'demo',facts:[{field:'city',value:'Unrelated caller input',context:''}]}]){
+    const next=await grant({version:2});
+    assert.equal(parseUrl(await prepare(request)).searchParams.get('review'),next.resumeCode);
+    const data=await redeem(next.resumeCode);
+    const key=await crypto.subtle.importKey('raw',Buffer.from(next.resumeCode,'hex'),'AES-GCM',false,['decrypt']);
+    const decoded=await crypto.subtle.decrypt({name:'AES-GCM',iv:Buffer.from(data.iv,'base64url')},key,Buffer.from(data.ciphertext,'base64url'));
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(decoded)),expectedDraft);
+  }
+  assert.deepEqual(normalizeDraftFacts(expectedDraft.facts,{fixture:adamDemoId}),expectedDraft.facts);
+  assert.throws(()=>normalizeDraftFacts(expectedDraft.facts));
+  assert.equal((await call('patient','profile')).version,0);
+  const namesake=await call('patient','profile',{expectedVersion:0,facts:[{field:'displayName',value:'Adam',context:'A different fictional patient',source:'sample'}]});
+  assert.equal(namesake.fixture,undefined);
+  assert.ok(namesake.chartFacts.length>0);
+  const saved=await call('patient','profile',{expectedVersion:namesake.version,facts:adamDemoFacts(),fixture:adamDemoId});
+  assert.equal(saved.label,'Adam');
+  assert.equal(saved.age,24);
+  assert.equal(saved.area,null);
+  assert.deepEqual(saved.chartFacts,[]);
+  assert.ok(saved.facts.every(f=>f.source==='sample'&&f.context.length>20));
+  assert.ok(saved.facts.every(f=>!['diagnoses','medicationOrders','tests'].includes(f.field)));
+  const edited=await call('patient','profile',{expectedVersion:saved.version,facts:[{field:'displayName',value:'Edited name',context:'',source:'patient'}]});
+  assert.equal(edited.fixture,adamDemoId);
+  await call('owner','role',{role:'clinician'});
+  const brief=await call('owner','brief');
+  assert.equal(brief.profile.id,saved.id);
+  assert.deepEqual(brief.profile.chartFacts,[]);
+  assert.deepEqual(brief.chart,[]);
   const expiring = await grant({version:2});
   await prepare();
   sqlite.exec('UPDATE wl_chatgpt_handoffs SET expires=1');
   await assert.rejects(redeem(expiring.resumeCode),{status:410});
+});
+
+test('ChatGPT-first demo returns the public sample before setup or when a prepared draft already exists',async t=>{
+  const {db,call,sqlite}=fixture();t.after(()=>sqlite.close());
+  const origin='https://wardlight.example';
+  const tool=(actor,args)=>handleMcp({jsonrpc:'2.0',id:1,method:'tools/call',
+    params:{name:'prepare_visit_review',arguments:args}},actor,()=>d1Transaction(db,actor),false,origin);
+  const args={mode:'demo',facts:[{field:'occupation',value:'Caller input must stay out',context:''}]};
+  function checkDirect(rpc){
+    assert.equal(rpc.result.isError,undefined);
+    const text=rpc.result.content[0].text;
+    assert.ok(text.includes(origin+'/?demo=adam#intake'));
+    assert.ok(text.includes('No patient data has been saved'));
+    assert.ok(!text.includes(args.facts[0].value));
+  }
+  checkDirect(await tool(null,args));
+  checkDirect(await tool('patient',args));
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM wl_accounts').get().n,0);
+  assert.equal((await tool('patient',{mode:'personal',facts:args.facts})).result.isError,true);
+  await call('owner','session');
+  const visit=await call('owner','visits',{});
+  await call('patient','pair',{token:visit.token,verificationCode:visit.verificationCode});
+  checkDirect(await tool('patient',args));
+  const tx=d1Transaction(db,'patient');
+  const grant=await permitHandoff(tx,'patient',origin,{version:2});
+  await tx.commit();
+  assert.ok((await tool('patient',args)).result.content[0].text.includes('?review='+grant.resumeCode));
+  checkDirect(await tool('patient',args));
+  const redeem=d1Transaction(db,'patient');
+  assert.equal((await redeemReviewLink(redeem,'patient',{code:grant.resumeCode})).ok,true);
+  await redeem.commit();
+  assert.equal((await call('patient','profile')).version,0);
 });
 
 test('private profiles stay encrypted, identity-scoped and separate from demo patient lookups', async t => {
@@ -240,6 +304,7 @@ test('private profiles stay encrypted, identity-scoped and separate from demo pa
   await call('person','role',{role:'clinician'});
   assert.ok(!JSON.stringify(await call('person','patients')).includes('Private test role'));
   await assert.rejects(personalProfile(db,'person',key,'POST',{expectedVersion:1,facts:[{...facts[0],source:'sample'}]}),{status:422});
+  await assert.rejects(personalProfile(db,'person',key,'POST',{expectedVersion:1,fixture:adamDemoId,facts:[]}),{status:422});
 });
 test('personal handoff needs the owner, matches its destination and works without fictional pairing',async t=>{
   const {db,call,sqlite}=fixture(); t.after(()=>sqlite.close()); await call('owner','session');
@@ -247,6 +312,8 @@ test('personal handoff needs the owner, matches its destination and works withou
   const options={version:2,mode:'personal'};
   await assert.rejects(run('other',tx=>permitHandoff(tx,'other','https://demo.example',options,false)),{status:403});
   const grant=await run('owner',tx=>permitHandoff(tx,'owner','https://demo.example',options,true));
+  await assert.rejects(run('owner',tx=>createReviewLink(tx,'owner',{mode:'personal'},true)),{status:422});
+  await assert.rejects(run('owner',tx=>createReviewLink(tx,'owner',{mode:'personal',facts:adamDemoFacts()},true)),{status:422});
   const args={mode:'personal',facts:[{field:'sleep',value:'Two awakenings',context:'Self-report in the last week.'}]};
   const url=new URL(await run('owner',tx=>createReviewLink(tx,'owner',args,true)));
   assert.equal(url.searchParams.get('profile'),'personal');
@@ -254,5 +321,8 @@ test('personal handoff needs the owner, matches its destination and works withou
   await assert.rejects(run('other',tx=>redeemReviewLink(tx,'other',{mode:'personal',code:grant.resumeCode},true)),{status:410});
   const result=await run('owner',tx=>redeemReviewLink(tx,'owner',{mode:'personal',code:grant.resumeCode},true));
   assert.ok(result.ciphertext);assert.ok(!JSON.stringify(result).includes('awakenings'));
+  const key=await crypto.subtle.importKey('raw',Buffer.from(grant.resumeCode,'hex'),'AES-GCM',false,['decrypt']);
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:Buffer.from(result.iv,'base64url')},key,Buffer.from(result.ciphertext,'base64url'));
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)),args);
 });
 

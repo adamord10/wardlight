@@ -5,6 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+import { adamDemoFacts,adamDemoId } from '../src/intake/adam-demo.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const runtime = process.env.MINIFLARE_PATH ? pathToFileURL(resolve(process.env.MINIFLARE_PATH)).href : 'miniflare';
@@ -93,13 +94,20 @@ try {
     await original.getByRole('button',{name:/^Use ChatGPT context/i}).click();
     await original.getByText('Ready for one draft',{exact:true}).waitFor();
     const prompt=await original.locator('blockquote').innerText();
-    assert.match(prompt,/school, work, schedule/i);assert.match(prompt,/remembered context/i);
-    assert.match(prompt,personal?/my private profile/:/fictional patient/);
+    if(personal){
+      assert.match(prompt,/school, work, schedule/i);assert.match(prompt,/remembered context/i);
+      assert.match(prompt,/my private profile/i);
+      assert.equal(await original.getByRole('button',{name:'Review Adam’s demo here'}).count(),0);
+    }else{
+      assert.match(prompt,/Adam.*fictional visit/i);assert.doesNotMatch(prompt,/remembered context/i);
+      await original.getByRole('button',{name:'Review Adam’s demo here'}).waitFor();
+    }
     return {owner,patient,context,original,errors,mode,endpoint:'/api/'+(personal?'personal-profile':'profile')};
   }
   async function prepare(scenario,input) {
+    const before=(await call(scenario.patient,scenario.endpoint)).version;
     const old=typeof input[0]==='string';
-    const args=old?{synthetic:true,statements:input}:{mode:scenario.mode,facts:input};
+    const args=old?{synthetic:true,statements:input}:input.length?{mode:scenario.mode,facts:input}:{mode:scenario.mode};
     const rpc=await call(scenario.patient,'/mcp',{jsonrpc:'2.0',id:17,method:'tools/call',params:{name:'prepare_visit_review',arguments:args}});
     assert(!rpc.result.isError,rpc.result.content[0].text);
     const result=rpc.result.content.map(c=>c.text??'').join('\n');
@@ -110,26 +118,38 @@ try {
     assert.match(link.searchParams.get('review'),/^[0-9a-f]{64}$/);
     assert.equal(link.searchParams.get('profile'),scenario.mode==='personal'?'personal':null);
     for(const f of input)assert(!result.includes(old?f:f.value),'Tool response exposed draft content.');
-    assert.equal((await call(scenario.patient,scenario.endpoint)).version,0);
+    assert.equal((await call(scenario.patient,scenario.endpoint)).version,before);
     return link.href;
   }
   async function saveProfile(page,scenario,input) {
     const values=input.map(f=>typeof f==='string'?f:f.value);
     await page.getByRole('button',{name:'Save profile'}).waitFor();
     assert.equal((await call(scenario.patient,scenario.endpoint)).version,0,'Opening a draft saved it too early.');
-    for(const v of values)await page.getByText(v,{exact:true}).first().waitFor();
+    if(scenario.mode==='demo'){
+      await page.locator('[data-field="displayName"]').getByText('Adam',{exact:true}).waitFor();
+      for(const v of values)assert(!(await page.locator('main').innerText()).includes(v));
+      await page.reload();
+      await page.getByRole('button',{name:'Save profile'}).waitFor();
+      await page.locator('[data-field="school"]').getByText(/Brigham Young/).first().waitFor();
+    }else{
+      for(const v of values)await page.getByText(v,{exact:true}).first().waitFor();
+    }
     await page.getByRole('button',{name:'Save profile'}).click();
     await page.getByText('Profile saved',{exact:true}).waitFor();
     const stored=await call(scenario.patient,scenario.endpoint);
     assert.equal(stored.version,1);
-    assert.deepEqual(stored.facts.map(f=>f.value),values);
-    assert(stored.facts.every(f=>f.source==='chatgpt'&&!f.evidence));
-    if(typeof input[0]!=='string')assert.deepEqual(stored.facts.map(f=>f.context),input.map(f=>f.context));
     if(scenario.mode==='demo'){
+      assert.equal(stored.fixture,adamDemoId);
+      assert.equal(stored.facts.length,adamDemoFacts().length);
+      assert(stored.facts.every(f=>f.source==='sample'));
+      assert.deepEqual(stored.chartFacts,[]);
       await call(scenario.owner,'/api/role',{role:'clinician'});
-      const brief=await call(scenario.owner,'/api/brief');
-      assert.deepEqual(brief.profile.facts.map(f=>f.value),values);
+      const brief=await call(scenario.owner,'/api/brief?patientId='+encodeURIComponent(stored.id));
+      assert.deepEqual(brief.profile.facts,stored.facts);
     }else{
+      assert.deepEqual(stored.facts.map(f=>f.value),values);
+      assert(stored.facts.every(f=>f.source==='chatgpt'&&!f.evidence));
+      assert.deepEqual(stored.facts.map(f=>f.context),input.map(f=>f.context));
       assert.deepEqual(stored.chartFacts,[]);assert.equal(stored.dataKind,'personal');
       const session=await call(scenario.patient,'/api/session');
       assert.equal(session.paired,false);
@@ -146,6 +166,16 @@ try {
     await review.goto(link);
     await saveProfile(review,linked,facts);
     assert(!review.url().includes('review='),'The review capability should be removed from the address bar.');
+    const used=review.waitForResponse(r=>r.url().endsWith('/api/chatgpt/redeem'));
+    await review.goto(link);
+    assert.equal((await used).status(),410);
+    await review.getByRole('link',{name:'Continue with Adam’s demo'}).click();
+    await review.getByText('Adam’s saved profile is ready.').waitFor();
+    await review.getByRole('button',{name:/^Use ChatGPT context/}).click();
+    await review.getByText('Ready for one draft',{exact:true}).waitFor();
+    await review.goto(await prepare(linked,[]));
+    await review.getByText('Adam’s saved profile is ready.').waitFor();
+    assert.equal((await call(linked.patient,linked.endpoint)).version,1);
     console.log('Passed structured ChatGPT profile, one-click pairing, short link and explicit save through local workerd and D1.');
   } finally {await linked.context.close()}
 
@@ -176,6 +206,58 @@ try {
     await saveProfile(fallback.original,fallback,statements);
     console.log('Passed actionable recovery from a malformed legacy URL and opening the pending draft in the original patient tab.');
   } finally {await fallback.context.close()}
+
+  const direct=await openScenario('on-site');
+  try {
+    const page=direct.original,oldNote='A separate demo patient with the same given name.';
+    const previous=[{field:'displayName',value:'Adam',source:'patient'},{field:'clinicalNarrative',value:oldNote,source:'patient'}];
+    await call(direct.patient,'/api/profile',{expectedVersion:0,facts:previous,contact:'sms'});
+    await page.reload();
+    await page.getByRole('button',{name:/^Use ChatGPT context/}).click();
+    await page.getByRole('button',{name:'Review Adam’s demo here'}).click();
+    await page.getByRole('button',{name:'Keep current profile'}).click();
+    await page.getByText(oldNote,{exact:true}).waitFor();
+    await page.getByRole('button',{name:/^Use ChatGPT context/}).click();
+    await page.getByRole('button',{name:'Review Adam’s demo here'}).click();
+    await page.getByRole('button',{name:'Preview Adam’s case'}).click();
+    await page.reload();
+    await page.getByRole('button',{name:'Save profile'}).waitFor();
+    assert(!await page.getByText(oldNote,{exact:true}).count());
+    assert.equal((await call(direct.patient,direct.endpoint)).version,1);
+    await page.getByRole('button',{name:'Save profile'}).click();
+    await page.getByText('Profile saved',{exact:true}).waitFor();
+    let stored=await call(direct.patient,direct.endpoint);
+    assert.equal(stored.fixture,adamDemoId);
+    assert.equal(stored.contact,null);
+    assert(!stored.facts.some(f=>f.value===oldNote));
+    await page.getByRole('button',{name:'Edit School',exact:true}).click();
+    await page.getByLabel('School',{exact:true}).fill('');
+    await page.getByRole('button',{name:'Save profile'}).click();
+    await page.getByText('Profile saved',{exact:true}).waitFor();
+    await page.goto(origin+'/?demo=adam#intake');
+    await page.getByText('Adam’s saved profile is ready.').waitFor();
+    stored=await call(direct.patient,direct.endpoint);
+    assert(!stored.facts.some(f=>f.field==='school'));
+    assert.equal(await page.getByRole('button',{name:'Save profile'}).count(),0);
+    console.log('Passed a no-plugin round trip, protected existing same-name profile, rehydrated unsaved preview and retained an intentional removal.');
+  } finally {await direct.context.close()}
+
+  const recoveryActor='judge-without-a-paired-visit';
+  const recovery=await browser.newContext({extraHTTPHeaders:actorHeaders(recoveryActor)});
+  try {
+    const page=await recovery.newPage();
+    await page.goto(origin+'/?review='+'1'.repeat(64));
+    await page.getByRole('link',{name:'Continue with Adam’s demo'}).click();
+    await page.getByRole('button',{name:'Save profile'}).click();
+    await page.getByText('Profile saved',{exact:true}).waitFor();
+    const record=await call(recoveryActor,'/api/profile');
+    await page.getByRole('button',{name:'Open visit brief'}).click();
+    await page.getByRole('heading',{name:'Visit brief',exact:true}).waitFor();
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('patientId'),record.id);
+    assert.equal(record.fixture,adamDemoId);
+    console.log('Passed direct recovery from an unusable review link for a new visitor and opened that visitor’s saved brief.');
+  }finally{await recovery.close()}
+
   const personal=await openScenario('private',true);
   try{
     const facts=[{field:'school',value:'Fictional Evening Academy',context:'Synthetic test entry for owner-only storage.'}];
