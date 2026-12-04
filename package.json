@@ -12,6 +12,7 @@
     "build:site": "node scripts/build-site.mjs",
     "build:rpp-avatars": "node scripts/build-rpp-avatars.mjs",
     "test": "node --test",
+    "test:directory": "node scripts/check-directory.mjs",
     "test:browser": "node scripts/check-browser.mjs",
     "test:history": "node scripts/check-history-search.mjs",
     "test:handoff": "npm run build:site && node scripts/check-chatgpt-handoff.mjs"

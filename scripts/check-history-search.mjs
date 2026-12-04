@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { createDemoServer } from '../src/server/main.mjs';
 
-const approved = 'I have had a headache every morning for three days.';
-const withheld = 'I tried going to bed earlier, but my headaches continued.';
+const approved = 'I get hives after eating cashews.';
+const work = 'I work as a night librarian.';
 const unrelated = 'I catalogued my collection of paper cranes on the green shelf.';
 const besideQuote = 'The board game pieces are in the purple tin.';
 const alternateBranch = 'My headache disappeared aboard the fictional moon ferry.';
@@ -16,15 +16,14 @@ function node(id, parent, text) {
     content:{content_type:'text',parts:[text]}}};
 }
 
-// First thread is unrelated. The target is an approved sentence from the middle thread,
-// with unrelated text in the same original message and a sibling off the active branch.
+// The selected branch includes a profile fact beside an unrelated sentence. A second thread records work.
 const archive = [
   {id:'thread-a',title:privateTitles[0],current_node:'a1',mapping:{root:{id:'root',parent:null,message:null},
     a1:node('a1','root',unrelated)}},
   {id:'thread-b',title:privateTitles[1],current_node:'b1',mapping:{root:{id:'root',parent:null,message:null},
     b1:node('b1','root',approved + ' ' + besideQuote), alternate:node('alternate','root',alternateBranch)}},
   {id:'thread-c',title:privateTitles[2],current_node:'c1',mapping:{root:{id:'root',parent:null,message:null},
-    c1:node('c1','root',withheld)}},
+    c1:node('c1','root',work)}},
 ];
 
 async function launch() {
@@ -81,71 +80,55 @@ async function sampleRun(browser,origin) {
   const {page,context,requests,pageErrors} = await pairedPage(browser,origin);
   try {
     const start = requests.length;
-    await page.getByRole('button',{name:/^Search chat history/i}).click();
-    await page.getByRole('button',{name:/^Search fictional chat history/i}).click();
-    await page.getByRole('heading',{name:'Review each excerpt'}).waitFor();
-    await page.getByText(/4 of 4 conversations searched · 2 with matches · 5 excerpts shown/).waitFor();
-    const quotes = await page.locator('article blockquote').allTextContents();
-    assert.equal(quotes.length,5);
-    assert(quotes.some(text => /headache/i.test(text)));
-    assert(quotes.some(text => /pharmacy|prescription/i.test(text)),'The search missed the related pharmacy conversation.');
-    const choices = await page.getByRole('combobox',{name:/Review decision for excerpt/}).all();
-    assert.equal(choices.length,quotes.length);
-    for (const choice of choices) assert.equal(await choice.inputValue(),'skip');
-    assertDeviceOnly(requests.slice(start),origin,quotes);
+    await page.getByRole('button',{name:/^Load fictional profile/i}).click();
+    await page.getByRole('button',{name:'Save profile'}).waitFor();
+    await page.locator('[data-field="displayName"]').getByText('Alex Rowan',{exact:true}).waitFor();
+    await page.locator('[data-field="allergies"]').getByText(/hives/).first().waitFor();
+    await page.locator('[data-field="communityProblems"]').getByText(/bus service/).first().waitFor();
+    const sampleValues=await page.locator('.fact-value p').allTextContents();
+    assertDeviceOnly(requests.slice(start),origin,sampleValues.filter(s=>s.length>20));
+    const stored=await page.evaluate(async()=> (await fetch('/api/profile')).json());
+    assert.equal(stored.version,0);
     assert.deepEqual(pageErrors,[]);
-    console.log('Passed mobile stage search: one click searched the fictional archive and left every finding awaiting patient review.');
+    console.log('Passed mobile local sample extraction across personal, health and community fields.');
   } finally { await context.close(); }
 }
 
 async function uploadedArchive(browser,origin) {
   const {page,context,requests,pageErrors} = await pairedPage(browser,origin);
-  const privateText = [...privateTitles,fileName,withheld,unrelated,besideQuote,alternateBranch];
+  const privateText = [...privateTitles,fileName,unrelated,besideQuote,alternateBranch];
   try {
     const start = requests.length;
     await page.getByRole('button',{name:/^Search chat history/i}).click();
     await page.getByLabel(/^Choose a ChatGPT export/i).setInputFiles({
       name:fileName, mimeType:'application/json',buffer:Buffer.from(JSON.stringify(archive)),
     });
-    await page.getByRole('heading',{name:'Review each excerpt'}).waitFor();
-    await page.getByText(/3 of 3 conversations searched · 2 with matches · 2 excerpts shown/).waitFor();
-    const articles = page.locator('article').filter({has:page.locator('blockquote')});
-    const quotes = await articles.locator('blockquote').allTextContents();
-    assert(quotes.includes(approved),'The headache onset was absent from automatic results.');
-    assert(quotes.includes(withheld),'A second matching conversation was missed.');
-    for (const quote of [unrelated,besideQuote,alternateBranch]) {
-      assert(!quotes.some(found => found.includes(quote)),'An unrelated sentence or inactive branch was presented as a match.');
-    }
-    const selected = articles.filter({has:page.getByText(approved,{exact:true})});
-    await selected.getByLabel(/Review decision for excerpt/).selectOption('accept');
-    await page.getByRole('button',{name:'Continue to sharing'}).click();
-    await page.getByRole('checkbox',{name:/Use for visit care/}).check();
-    assertDeviceOnly(requests.slice(start),origin,[approved,...privateText]);
-    const submitAt = requests.length;
-    await page.getByRole('button',{name:'Submit sharing choices'}).click();
-    await page.getByRole('heading',{name:'Sharing choices saved'}).waitFor();
-    const after = requests.slice(submitAt);
-    const writes = after.filter(r => r.method !== 'GET');
-    assert.equal(writes.length,1,'Expected one explicit review commit.');
-    assert.equal(writes[0].method,'POST');
-    assert.equal(writes[0].url,origin+'/api/review');
-    for (const r of after) assertNoPrivateText(r,privateText);
-    const review = JSON.parse(writes[0].body);
-    assert.equal(review.findings.length,1);
-    const [finding] = review.findings;
-    assert.equal(finding.quote,approved);
-    assert.equal(finding.value,approved);
-    assert.equal(finding.speaker,'patient');
-    assert.equal(finding.source,'ChatGPT export');
-    assert.deepEqual(finding.purposes,['care']);
-    assert.equal(finding.locator,'thread-b/b1');
-    assert.deepEqual(review.grants,{care:true,research:false});
+    await page.getByRole('button',{name:'Save profile'}).waitFor();
+    await page.getByText(/3 conversations searched/).waitFor();
+    const allergy=page.locator('[data-field="allergies"]');
+    await allergy.getByText(approved,{exact:true}).first().waitFor();
+    await page.locator('[data-field="occupation"]').getByText('a night librarian',{exact:true}).waitFor();
+    for(const text of privateText)assert(!(await page.locator('main').textContent()).includes(text));
+    assertDeviceOnly(requests.slice(start),origin,[approved,work,...privateText]);
+    const submitAt=requests.length;
+    await page.getByRole('button',{name:'Save profile'}).click();
+    await page.getByText('Profile saved',{exact:true}).waitFor();
+    const after=requests.slice(submitAt), writes=after.filter(r=>r.method!=='GET');
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].url,origin+'/api/profile');
+    for(const request of after)assertNoPrivateText(request,privateText);
+    const profile=JSON.parse(writes[0].body);
+    const entry=profile.facts.find(f=>f.field==='allergies');
+    assert.equal(entry.source,'archive');
+    assert.equal(entry.evidence.excerpt,approved);
+    assert.equal(entry.evidence.speaker,'patient');
+    assert.equal(entry.evidence.locator,'thread-b/b1');
+    assert(profile.facts.some(f=>f.field==='occupation'&&f.evidence.excerpt===work));
     assert(!writes[0].body.includes('"mapping"'));
     await page.getByRole('button',{name:'Open visit brief'}).click();
-    await page.getByText(approved,{exact:true}).first().waitFor();
-    assert.equal(await page.getByText(withheld,{exact:true}).count(),0);
+    await page.locator('[data-field="allergies"]').getByText(approved,{exact:true}).first().waitFor();
     assert.deepEqual(pageErrors,[]);
-    console.log('Passed uploaded JSON search across three conversations. Zero API calls before approval, exactly one authorized excerpt submitted, and its original wording reached the clinician brief.');
+    console.log('Passed three-thread archive, sentence and branch privacy, one explicit save, and clinician source provenance.');
   } finally { await context.close(); }
 }
 

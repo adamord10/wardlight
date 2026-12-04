@@ -110,8 +110,11 @@ export async function wavesPage(ctx) {
 }
 
 export async function signalsPage(ctx) {
-  const {signals,threshold}=await api('signals')
+  const source=ctx.shared.signalSource || 'all'
+  const {signals,threshold}=await api('signals?source='+source)
+  const choices=select([['all','All patients'],['entered','Entered intakes'],['seeded','Seeded examples']],source,()=>{ctx.shared.signalSource=choices.value;ctx.refresh()})
   return h('div',{class:'stack'},head('Community signals','Explore concerns that research participants volunteered, then ask a follow-up question.'),
+    field('Patient source',choices),
     ...signals.map(signal=>panel(cardHead(signal.theme,signal.area+' · '+signal.period,badge('Volunteered mentions','mint')),
       h('div',{class:'columns'},h('div',{},h('h3',{},fmt(signal.contributors)+' contributors mentioned this concern'),
         h('p',{class:'help'},fmt(signal.denominator)+' people in the research pool. Each contributor counts once per theme.'),h('div',{class:'actions'},

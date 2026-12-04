@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { createDemoServer } from '../src/server/main.mjs';
-import { followupOptions } from '../src/intake/index.mjs';
-
 async function openBrowser() {
   if (process.env.BROWSER_PATH) {
     return chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
@@ -41,32 +39,32 @@ async function patientToPlanner({ desktop, phone, origin }) {
   await phone.getByLabel('Check-in code').fill(invite.verificationCode);
   await phone.getByRole('button', { name: 'Verify visit' }).click();
 
-  await phone.getByText('Other ways to add information',{exact:true}).click();
-  await phone.getByRole('button', { name: /Use fictional conversation/ }).click();
-  assert.equal(await phone.getByRole('link', { name: 'Visit brief' }).count(), 0);
-  assert.equal(await phone.getByRole('combobox', { name: /Review decision for excerpt/ }).count(), 4);
-  await phone.getByLabel('Review decision for excerpt 1').selectOption('accept');
-  await phone.getByLabel('Review decision for excerpt 2').selectOption('accept');
-  await phone.getByLabel('Review decision for excerpt 3').selectOption('edit');
-  const correction = 'I tried an earlier bedtime only once.';
-  await phone.getByLabel('Your corrected value').fill(correction);
-  await phone.getByLabel('Review decision for excerpt 4').selectOption('accept');
-  await phone.getByRole('button', { name: 'Continue to sharing' }).click();
-
-  // An unchecked purpose must also hide its supplemental questions on the phone.
-  assert.equal(await phone.getByLabel('Self-reported borough').isVisible(), false);
-  assert.equal(await phone.getByRole('heading', { name: 'One chart follow-up' }).isVisible(), false);
-  await phone.getByRole('button', { name: 'Back', exact: true }).click();
-  assert.equal(await phone.getByLabel('Your corrected value').inputValue(), correction);
-  await phone.getByRole('button', { name: 'Continue to sharing' }).click();
-  await phone.getByRole('checkbox', { name: /Use for visit care/ }).check();
-  await phone.getByRole('checkbox', { name: /Use for community research/ }).check();
-  await phone.getByLabel(/Did you fill the prescription/).selectOption(followupOptions[0]);
-  await phone.getByLabel('Self-reported borough').selectOption('queens');
-  await phone.getByLabel('Self-reported age in years').fill('37');
-  await phone.getByLabel('Permission to recontact').selectOption('sms');
-  await phone.getByRole('button', { name: 'Submit sharing choices' }).click();
-  await phone.getByRole('heading', { name: 'Sharing choices saved' }).waitFor();
+  await phone.getByRole('heading',{name:'Patient profile',exact:true}).waitFor();
+  assert.equal(await phone.getByRole('link',{name:'Visit brief'}).count(),0);
+  const initial=await phone.evaluate(async()=> (await fetch('/api/profile')).json());
+  assert.equal(initial.version,0);
+  assert(initial.chartFacts.some(f=>f.field==='medicationList'));
+  await phone.getByRole('button',{name:/^Load fictional profile/}).click();
+  await phone.getByRole('button',{name:'Save profile'}).waitFor();
+  await phone.getByRole('button',{name:'Show missing fields'}).click();
+  await phone.getByRole('heading',{name:'Missing details'}).waitFor();
+  await phone.getByRole('button',{name:'Show all fields'}).click();
+  await phone.getByRole('button',{name:/^Patient form/}).click();
+  const correction='The fictional patient has trouble collecting a prescription after work.';
+  await phone.getByLabel('Additional visit context',{exact:true}).first().fill(correction);
+  await phone.getByLabel('Age',{exact:true}).first().fill('37');
+  await phone.getByLabel('Borough',{exact:true}).first().selectOption('queens');
+  await phone.getByLabel('Pharmacy hours',{exact:true}).first().check();
+  await phone.getByLabel('Preferred contact channel').selectOption('sms');
+  await phone.getByLabel('Chart medication list',{exact:true}).first().fill('Fictional medication list correction');
+  await phone.getByRole('button',{name:'Save profile'}).click();
+  await phone.getByText('Profile saved',{exact:true}).waitFor();
+  const persisted=await phone.evaluate(async()=> (await fetch('/api/profile')).json());
+  assert.equal(persisted.version,1);
+  assert.equal(persisted.contact,'sms');
+  assert(persisted.facts.some(f=>f.value===correction&&f.source==='patient'));
+  assert(persisted.facts.some(f=>f.source==='sample'));
+  assert(persisted.conflicts.some(c=>c.field==='medicationList'));
 
   await dialog.getByRole('button', { name: 'Close' }).click();
   const after = await readAggregate(desktop);
@@ -77,11 +75,9 @@ async function patientToPlanner({ desktop, phone, origin }) {
   await desktop.getByRole('link', { name: 'Visit brief', exact: true }).click();
   await desktop.getByRole('heading', { name: 'Needs reconciliation', exact: true }).waitFor();
   await desktop.getByText(correction, { exact: true }).waitFor();
-  const source = desktop.getByText(correction, { exact: true }).locator('..');
-  await source.getByText('View approved source').click();
-  await source.getByText('I tried going to bed earlier, but the headaches continued.', { exact: true }).waitFor();
-  assert.equal(await desktop.getByText('The pharmacy by my home closes before my shift ends.', { exact: true }).count(), 0);
-  console.log('Passed paired mobile intake, evidence review, correction, purpose controls, chart discrepancy, and planner aggregate increment.');
+  await desktop.getByText('Fictional medication list correction',{exact:true}).first().waitFor();
+  assert.equal(await desktop.getByRole('button',{name:'Save profile'}).count(),0);
+  console.log('Passed paired mobile profile, local imports, corrected fields, chart reconciliation and planner aggregate increment.');
 }
 
 async function panelToSurvey({ desktop, workstation }) {
@@ -142,7 +138,7 @@ async function testThreeDeviceHandoff({owner, clinician, patient, origin}) {
   await clinician.goto(joinUrl.href);
   await clinician.getByRole('button', {name:'Accept role invitation'}).click();
   await clinician.getByRole('heading', {name:'Visit brief', exact:true}).waitFor();
-  await clinician.getByText('Awaiting approved visit information').waitFor();
+  await clinician.getByText('Awaiting patient profile').waitFor();
   assert.equal(await clinician.getByRole('link', {name:'Panel builder'}).count(), 0);
   assert.equal(await clinician.getByRole('link', {name:'Team access'}).count(), 0);
   await clinician.goto(origin + '/#panels');
@@ -158,16 +154,11 @@ async function testThreeDeviceHandoff({owner, clinician, patient, origin}) {
   await patient.goto(patientUrl);
   await patient.getByLabel('Check-in code').fill(pairingCode);
   await patient.getByRole('button', {name:'Verify visit'}).click();
-  await patient.getByText('Other ways to add information',{exact:true}).click();
-  await patient.getByRole('button', {name:/Answer directly/}).click();
-  const answer = 'I tried an earlier bedtime twice this week.';
-  await patient.getByLabel(/What brought you in/).fill(answer);
-  await patient.getByRole('button', {name:'Review excerpts'}).click();
-  await patient.getByLabel('Review decision for excerpt 1').selectOption('accept');
-  await patient.getByRole('button', {name:'Continue to sharing'}).click();
-  await patient.getByRole('checkbox', {name:/Use for visit care/}).check();
-  await patient.getByRole('button', {name:'Submit sharing choices'}).click();
-  await patient.getByRole('heading', {name:'Sharing choices saved'}).waitFor();
+  await patient.getByRole('button',{name:'Add Additional visit context'}).click();
+  const answer='I tried an earlier bedtime twice this week.';
+  await patient.getByLabel('Additional visit context',{exact:true}).fill(answer);
+  await patient.getByRole('button',{name:'Save profile'}).click();
+  await patient.getByText('Profile saved',{exact:true}).waitFor();
   assert.equal(await patient.getByRole('link', {name:'Visit brief', exact:true}).count(), 0);
   assert.deepEqual(await patient.evaluate(async () => (await (await fetch('/api/session')).json()).roles), ['patient']);
 

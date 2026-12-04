@@ -1,3 +1,4 @@
+import { normalizeDraftFacts, maxProfileBytes } from '../src/intake/profile-draft.mjs';
 import { api } from './ui.mjs';
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -44,7 +45,7 @@ function hasResponseShape(value, fields) {
     (!Object.hasOwn(value, 'ok') || value.ok === true);
 }
 
-async function decryptStatements(subtle, rawKey, iv, ciphertext) {
+async function decryptStatements(subtle, rawKey, iv, ciphertext, mode) {
   let plaintext;
   try {
     const key = await subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
@@ -56,21 +57,27 @@ async function decryptStatements(subtle, rawKey, iv, ciphertext) {
   try {
     statements = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plaintext));
   } catch { throw invalidDraft(); }
+  if (statements && typeof statements === 'object' && !Array.isArray(statements)) {
+    if (statements.mode !== mode || !['demo','personal'].includes(mode)) throw invalidDraft();
+    try { return {mode, facts:normalizeDraftFacts(statements.facts)}; }
+    catch { throw invalidDraft(); }
+  }
+  if (mode !== 'demo') throw invalidDraft();
   if (!Array.isArray(statements) || !statements.length || statements.length > 6 ||
       statements.some(text => typeof text !== 'string' || !text.trim() ||
         Array.from(text).length > 220 || /[\u0000-\u001f\u007f]/u.test(text))) throw invalidDraft();
   return statements.map(text => text.trim());
 }
 
-export async function openChatGPTReview(code) {
+export async function openChatGPTReview(code, mode = 'demo') {
   if (typeof code !== 'string' || code.length !== 64 || /[^0-9a-f]/.test(code)) throw malformed();
   const subtle = cryptoForReview();
   const rawKey = Uint8Array.from(code.match(/../g), hex => Number.parseInt(hex, 16));
-  const redeemed = await api('chatgpt/redeem', {code});
+  const redeemed = await api('chatgpt/redeem', mode === 'personal' ? {code,mode} : {code});
   if (!hasResponseShape(redeemed, ['iv', 'ciphertext'])) throw invalidDraft();
   const iv = fromBase64url(redeemed.iv, 12);
-  const ciphertext = fromBase64url(redeemed.ciphertext, tagBytes + 1, maxPlaintextBytes + tagBytes);
-  return decryptStatements(subtle, rawKey, iv, ciphertext);
+  const ciphertext = fromBase64url(redeemed.ciphertext, tagBytes + 1, maxProfileBytes + tagBytes);
+  return decryptStatements(subtle, rawKey, iv, ciphertext, mode);
 }
 
 // The legacy URL retains its ciphertext in the fragment. Redeem only the opaque ticket and digest.
@@ -90,5 +97,5 @@ export async function openChatGPTDraft(fragment) {
   const digest = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   const redeemed = await api('chatgpt/redeem', {ticket, digest});
   if (!hasResponseShape(redeemed, ['key'])) throw invalidDraft();
-  return decryptStatements(subtle, fromBase64url(redeemed.key, 32), iv, ciphertext);
+  return decryptStatements(subtle, fromBase64url(redeemed.key, 32), iv, ciphertext,'demo');
 }

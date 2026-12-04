@@ -5,6 +5,11 @@ const modes = {
   custom: 'Custom percentages', counts: 'Custom seat counts', bounds: 'Category limits only',
 };
 const operators = { eq: 'is', in: 'is any of', known: 'is known', unknown: 'is unknown', range: 'is within', event: 'has a qualifying event' };
+const sourceLabels = { all: 'All patients', entered: 'Entered intakes', seeded: 'Seeded examples' };
+const enteredTemplate = {
+  id:'intake-frame', label:'All approved adult intakes',
+  description:'Include submitted adult patients with research consent. Contact and borough can be unknown.',
+};
 const number = (value, update, options = {}) => h('input', {
   type: 'number', value: value ?? '', min: 0, step: 1, ...options,
   oninput: e => update(e.target.value === '' ? undefined : e.target.valueAsNumber),
@@ -53,7 +58,12 @@ export async function panelPage(ctx) {
   const dimensionFor = id => catalog.dimensions.find(d => d.id === id);
   let saved = frozen.panels;
   let spec = structuredClone(ctx.shared.panelDraft ?? catalog.presets[0].spec);
-  let name = ctx.shared.panelName ?? catalog.presets.find(p => p.id === spec.presetId).label;
+  const sourceId = () => spec.source ?? 'all';
+  const cohortFor = source => catalog.cohorts.find(cohort => cohort.id === source);
+  const inferTemplate = draft => draft.source === 'entered' && draft.presetId === 'custom' && Array.isArray(draft.eligibility.all) && draft.eligibility.all.length === 0 &&
+    !draft.balance.length && !draft.requiresRecontact ? enteredTemplate.id : draft.presetId;
+  let templateId = ctx.shared.panelTemplate ?? inferTemplate(spec);
+  let name = ctx.shared.panelName ?? catalog.presets.find(p => p.id === spec.presetId)?.label ?? 'Panel';
   let preview = null;
   let frozenId = null;
   let revision = 0;
@@ -70,18 +80,35 @@ export async function panelPage(ctx) {
     frozenId = null;
     ctx.shared.panelDraft = structuredClone(spec);
     ctx.shared.panelName = name;
+    ctx.shared.panelTemplate = templateId;
     if (redraw) drawEditor();
     drawResults();
   };
   const change = (object, key, value, redraw = false) => { object[key] = value; dirty(redraw); };
-  const setDraft = async (nextSpec, nextName) => {
+  const setDraft = async (nextSpec, nextName, nextTemplate = inferTemplate(nextSpec)) => {
     spec = structuredClone(nextSpec);
     name = nextName;
+    templateId = nextTemplate;
     showFilters = false;
     showTargets = false;
     dirty(true);
     await runPreview();
   };
+  async function selectTemplate(source, id) {
+    const isIntake = id === enteredTemplate.id;
+    const preset = catalog.presets.find(p => p.id === (isIntake ? 'custom' : id));
+    const next = structuredClone(preset.spec);
+    next.source = source;
+    if (source === 'entered') {
+      next.size = Math.max(1, Math.min(isIntake ? 10 : next.size, cohortFor(source).eligible));
+      next.requiresRecontact = false;
+      next.balance = isIntake ? [] : next.balance.map(rule => rule.mode === 'benchmark' ?
+        {...rule,mode:'pool',missing:'include'} : rule);
+      if (isIntake) next.eligibility = {all:[]};
+    }
+    const label = isIntake ? 'Entered intake panel' : preset.label;
+    await setDraft(next,label,id);
+  }
   async function runPreview() {
     const request = ++revision;
     issue = ''; loading = true; preview = null; frozenId = null;
@@ -112,7 +139,7 @@ export async function panelPage(ctx) {
   const openPoll = id => { ctx.shared.panelId = id; ctx.go('waves'); };
   const filterJoin = () => 'any' in spec.eligibility ? 'any' : 'all';
   const clauses = () => spec.eligibility[filterJoin()];
-  const allowBench = () => filterJoin() === 'all' && !clauses().length;
+  const allowBench = () => sourceId() !== 'entered' && filterJoin() === 'all' && !clauses().length;
   function filtersEditor() {
     const parts = clauses().map((clause, i) => {
       const dimension = dimensionFor(clause.field);
@@ -193,16 +220,25 @@ export async function panelPage(ctx) {
       showTargets && btn('Remove distribution', () => { spec.balance.splice(index, 1); dirty(true); }, 'quiet'));
   }
   function drawEditor() {
-    const preset = catalog.presets.find(p => p.id === spec.presetId) ?? catalog.presets[0];
+    const templates = sourceId() === 'entered' ? [enteredTemplate,...catalog.presets] : catalog.presets;
+    const preset = templates.find(p => p.id === templateId) ?? catalog.presets[0];
+    const cohort = cohortFor(sourceId());
     const extra = balanceDimensions.find(d => !spec.balance.some(r => r.field === d.id));
     const targetOptions = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showTargets, onchange: e => { showTargets = e.target.checked; drawEditor(); } }), 'Edit targets and limits');
+    const sourceControl=select(catalog.cohorts.map(c=>[c.id,(sourceLabels[c.id] ?? c.label)+' ('+fmt(c.total)+')']),sourceId(),e=>{
+      const nextSource=e.target.value;
+      void selectTemplate(nextSource,nextSource === 'entered' ? enteredTemplate.id : 'city');
+    });
+    sourceControl.setAttribute('aria-label','Patient source');
     editor.replaceChildren(panel(cardHead('Configure the panel', 'Set who qualifies and how to distribute the available seats.'),
-      field('Panel preset', select(optionPairs(catalog.presets), preset.id, e => {
-        const next = catalog.presets.find(p => p.id === e.target.value); void setDraft(next.spec, next.label);
-      }), preset.description),
+      field('Patient source',sourceControl),
+      h('p',{class:'cohort-counts'},fmt(cohort.total)+' patients · '+fmt(cohort.consented)+' research consented · '+fmt(cohort.eligible)+' eligible adults · '+fmt(cohort.contactable)+' contactable'),
+      field('Panel preset', select(optionPairs(templates), preset.id, e => { void selectTemplate(sourceId(),e.target.value); }),
+        sourceId() === 'entered' && preset.id === 'city' ? 'Distribute seats by borough within the entered cohort.' : preset.description),
       h('div', { class: 'formrow' }, field('Panel size', number(spec.size, v => change(spec, 'size', v), { min: 1, max: 100000 })),
         field('Random seed', number(spec.seed, v => change(spec, 'seed', v), { max: 4294967295 }))),
-      h('hr', { class: 'rule' }), h('h3', {}, 'Eligibility'), h('p', { class: 'help' }, 'NYC adult hospital opt-in frame · December 3, 2026'),
+      h('hr', { class: 'rule' }), h('h3', {}, 'Eligibility'), h('p', { class: 'help' }, sourceId() === 'entered' ?
+        'Adult age and research permission must be recorded on the submitted intake.' : 'Adult hospital research participants · NYC demo frame'),
       h('label', { class: 'check', style: { margin: '.65rem 0' } }, h('input', { type: 'checkbox', checked: spec.requiresRecontact,
         onchange: e => change(spec, 'requiresRecontact', e.target.checked) }), 'Require a verified recontact channel'),
       details('Eligibility filters (' + clauses().length + ')', showFilters, value => { showFilters = value; }, filtersEditor()),
@@ -254,7 +290,7 @@ export async function panelPage(ctx) {
     const stateLabel = feasible ? (frozenId ? 'Frozen' : 'Feasible') : preview.status === 'timeout' ? 'Search limit' : 'Shortfall';
     const countLine = (label, value) => h('div', { class: 'section-actions' }, h('span', {}, label), h('strong', {}, fmt(value)));
     const nameBox = h('input', { type: 'text', maxlength: 100, value: name, oninput: e => { name = e.target.value; ctx.shared.panelName = name; } });
-    results.replaceChildren(panel(cardHead('Draw preview', preview.frameLabel, badge(stateLabel, feasible ? 'mint' : 'gold')),
+    results.replaceChildren(panel(cardHead('Draw preview', (sourceLabels[preview.spec.source ?? 'all'] ?? 'Patient cohort') + ' · ' + preview.frameLabel, badge(stateLabel, feasible ? 'mint' : 'gold')),
       h('div', { class: 'section-actions' }, h('strong', { style: { fontSize: '2rem', letterSpacing: '-.05em' } }, fmt(counts.selected) + ' / ' + fmt(spec.size)),
         h('span', { class: 'help' }, 'seats filled')),
       details('Recruitment frame · ' + fmt(counts.eligible) + ' eligible', false, () => {},
@@ -266,7 +302,8 @@ export async function panelPage(ctx) {
         h('ul', {}, preview.issues.map(text => h('li', {}, text)))),
       cellsView(preview), sourceView(preview.benchmark),
       feasible && h('div', { class: 'item' }, frozenId ?
-        h('div', { class: 'receipt' }, h('strong', {}, 'Membership frozen'), h('p', {}, 'The saved draw is ready for a poll wave.'),
+        h('div', { class: 'receipt' }, h('strong', {}, 'Membership frozen'), h('p', {}, spec.requiresRecontact ? 'The saved draw is ready for a poll wave.' :
+          'The saved draw includes all selected members. A poll wave can contact only members with an approved channel.'),
           btn('Open poll waves', () => openPoll(frozenId), 'quiet', 'waves')) :
         h('div', {}, field('Name this panel', nameBox),
           h('div', { class: 'actions' }, btn('Freeze panel', freeze, 'primary', 'lock')),
@@ -276,7 +313,7 @@ export async function panelPage(ctx) {
     frozenList.replaceChildren(panel(cardHead('Frozen panels', 'Reopen a saved specification or use its fixed membership for a poll.'),
       saved.length ? saved.map(item => h('div', { class: 'item' },
         h('div', { class: 'section-actions' }, h('h3', {}, item.name), badge(fmt(item.size) + ' members','mint')),
-        h('p', { class: 'help' }, new Date(item.createdAt).toLocaleString() + ' · Seed ' + item.summary.spec.seed),
+        h('p', { class: 'help' }, (sourceLabels[item.summary.spec.source ?? 'all'] ?? 'Patient cohort') + ' · ' + new Date(item.createdAt).toLocaleString() + ' · Seed ' + item.summary.spec.seed),
         details('View frozen distribution',false,()=>{},cellsView(item.summary)),
         h('div', { class: 'actions' }, btn('Use as new draft', () => setDraft(item.summary.spec, item.name + ' · revision'), 'secondary'),
           btn('Open poll waves', () => openPoll(item.id), 'quiet','waves')))) :

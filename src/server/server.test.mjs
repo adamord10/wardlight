@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { demoPassages, demoScope, makeSubmission, proposeFindings } from '../intake/index.mjs';
 import { createDemoServer } from './main.mjs';
+import { openStore } from './store.mjs';
+import { route } from './api.mjs';
+import { getSignals } from './community.mjs';
+import { enteredFrame } from './profiles.mjs';
 
 async function app(t) {
   const server = createDemoServer({ file:':memory:', databaseUrl: process.env.WARDLIGHT_TEST_DATABASE_URL || null });
@@ -100,4 +107,96 @@ test('frozen panel, durable simulated inbox, survey corrections and scenario sep
   await outreach('waves/'+wave.id+'/release',{});
   assert.equal((await outreach('inbox')).total,60);
   await planner('inbox',undefined,403);
+});
+
+test('two paired patients retain independent profiles; the clinician directory and research frame enforce purpose and source', async t => {
+  const device=await app(t),owner=device(),first=device(),second=device(),otherWorkspace=device();
+  await owner('session');await otherWorkspace('session');
+  async function pair(patient){
+    const v=await owner('visits',{});
+    await patient('pair',{token:v.token,verificationCode:v.verificationCode});
+    return patient('profile');
+  }
+  const a=await pair(first), b=await pair(second);
+  assert.notEqual(a.id,b.id);
+  assert(a.chartFacts.some(f=>f.field==='medicationOrders'&&f.source==='chart'));
+  assert(a.unknownFields.includes('visitReason'));assert(a.unknownFields.includes('medicationUse'));
+  assert.deepEqual(b.chartFacts,[]);
+  const make=(field,value,context='',source='patient')=>({field,value,context,source});
+  const submission={expectedVersion:0,idempotencyKey:'first-save',facts:[make('displayName','Fictional Jordan'),make('age',28),
+    make('communityProblems','Our pharmacy closes before my shift ends.',{period:'Last month',place:{level:'neighborhood'}}),
+    make('medicationUse','Did not take naproxen.',{action:'unfilled'},'chatgpt')]};
+  const saved=await first('profile',submission);
+  assert.equal(saved.version,1);assert.equal(saved.conflicts[0].field,'medicationUse');
+  assert.equal(saved.facts[2].context.place.level,'neighborhood');
+  assert(saved.unknownFields.includes('race'));
+  assert.equal((await first('profile',submission)).version,1);
+  await first('profile',{...submission,idempotencyKey:'stale'},409);
+  await second('profile',{expectedVersion:0,facts:[make('medicationOrders','Other drug','','chart')]},422);
+  const secondSaved=await second('profile',{expectedVersion:0,facts:[make('displayName','Fictional Amari'),make('age',40),
+    make('healthTags',['sleep','food']),make('race',['Self-described group'])]});
+  assert.deepEqual(secondSaved.grants,{care:true,research:true});
+  assert.equal((await first('profile')).label,'Fictional Jordan');
+  assert.equal((await second('visit')).findings.length,0);
+  await first('patients',undefined,403);
+  await owner('patients',undefined,403);
+  await owner('role',{role:'clinician'});
+  const list=await owner('patients?source=entered&limit=1');
+  assert.equal(list.total,2);assert.equal(list.patients.length,1);assert.equal(list.counts.seeded,1600);
+  assert.equal((await owner('patients?source=entered&q=amari')).patients[0].id,b.id);
+  assert.equal((await owner('patients/'+a.id)).facts[2].source,'patient');
+  assert.equal((await owner('brief?patientId='+b.id)).profile.label,'Fictional Amari');
+  await otherWorkspace('role',{role:'clinician'});
+  await otherWorkspace('patients/'+a.id,undefined,404);
+  await owner('role',{role:'planner'});
+  assert.equal((await owner('signals?source=entered')).eligible,2);
+  assert.equal((await owner('panels/preview',{source:'entered'})).status,'feasible');
+  const draw={preset:'city',source:'entered',balance:[],eligibility:{all:[]},size:2,requiresRecontact:false};
+  const preview=await owner('panels/preview',draw);
+  assert.equal(preview.status,'feasible');assert.equal(preview.counts.contactable,0);
+  assert.equal(preview.spec.source,'entered');
+  const frozen=await owner('panels/freeze',{previewId:preview.id});
+  assert.equal(frozen.summary.spec.source,'entered');
+  const before=await owner('panels/preview',draw);
+  await first('withdraw',{purpose:'research'});
+  const refreshed=await first('profile');
+  await first('profile',{facts:refreshed.facts,expectedVersion:refreshed.version});
+  assert.equal((await first('profile')).grants.research,false);
+  await owner('panels/freeze',{previewId:before.id},409);
+  const after=await owner('panels/preview',draw);
+  assert.equal(after.status,'infeasible');assert.equal(after.counts.eligible,1);
+  await second('withdraw',{purpose:'care'});
+  await owner('role',{role:'clinician'});
+  await owner('patients/'+b.id,undefined,404);
+  assert.equal((await owner('patients?source=entered')).total,1);
+});
+
+test('a saved patient profile reopens under the same session after restarting SQLite',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'wardlight-profile-'));
+  const db=join(dir,'rehearsal.sqlite');let store=openStore(db);
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true})});
+  let cookie;
+  const call=(method,path,body={})=>store.atomic(tx=>route(tx,method,'/api/'+path,new URLSearchParams(),body,cookie,s=>{cookie=s}));
+  await call('GET','session');
+  const invite=await call('POST','visits');
+  await call('POST','pair',{token:invite.token,verificationCode:invite.verificationCode});
+  const profile=await call('POST','profile',{expectedVersion:0,facts:[{field:'age',value:27,source:'sample'}]});
+  store.close();store=openStore(db);
+  const restored=await call('GET','profile');
+  assert.equal(restored.id,profile.id);
+  assert.equal(restored.version,1);assert.equal(restored.facts[0].value,27);
+});
+
+test('entered community themes count each consenting contributor once and suppress rare groups',()=>{
+  const state={withdrawn:[]};
+  const pool=Array.from({length:24},(_,i)=>{
+    const facts=i<13?[{field:'communityProblems',value:'Difficulty finding safe housing',source:'patient'},
+      {field:'barriers',value:['housing'],source:'patient'}]:[];
+    if(i===20)facts.push({field:'communityProblems',value:'Air pollution',source:'patient'});
+    return enteredFrame(state,'p-'+i,{profile:{facts,grants:{care:true,research:i!==0}}});
+  });
+  const report=getSignals(pool,10,'entered');
+  assert.equal(report.eligible,23);
+  assert.deepEqual(report.signals.map(s=>[s.id,s.contributors,s.denominator]),[['housing',12,23]]);
+  assert(!JSON.stringify(report).includes('Difficulty finding safe housing'));
 });

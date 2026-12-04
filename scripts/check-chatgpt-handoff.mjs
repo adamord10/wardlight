@@ -18,8 +18,11 @@ async function launchBrowser() {
   throw new Error('Install Chrome or Edge, or set BROWSER_PATH to your Chromium executable.');
 }
 
+const privateActor='local-private-profile-owner', privateEmail='profile-owner@example.test';
+const actorHeaders=actor=>({'oai-authenticated-user-id':actor,...(actor===privateActor?{'oai-authenticated-user-email':privateEmail}:{})});
 const worker = new Miniflare({ modules:true, compatibilityDate:'2026-05-15',
-  compatibilityFlags:['nodejs_compat'],scriptPath:resolve(root,'dist/server/index.js'),d1Databases:['DB'],cf:false });
+  compatibilityFlags:['nodejs_compat'],scriptPath:resolve(root,'dist/server/index.js'),d1Databases:['DB'],cf:false,
+  bindings:{WARDLIGHT_PROFILE_KEY:'ab'.repeat(32),WARDLIGHT_PERSONAL_OWNER_EMAIL:privateEmail} });
 let browser;
 try {
   const db = await worker.getD1Database('DB');
@@ -33,7 +36,7 @@ try {
   browser = await launchBrowser();
 
   async function call(actor,path,body) {
-    const headers = {'oai-authenticated-user-id':actor};
+    const headers=actorHeaders(actor);
     if (body !== undefined) headers['content-type']='application/json';
     const response = await worker.dispatchFetch(origin+path,{method:body===undefined?'GET':'POST',headers,body:JSON.stringify(body)});
     const data = await response.json();
@@ -41,74 +44,83 @@ try {
     return data;
   }
 
-  async function openScenario(name) {
-    const owner = 'owner-'+name, patient = 'patient-'+name;
-    await call(owner,'/api/session');
-    const visit = await call(owner,'/api/visits',{});
-    await call(patient,'/api/pair',{token:visit.token,verificationCode:visit.verificationCode});
-    const context = await browser.newContext({extraHTTPHeaders:{'oai-authenticated-user-id':patient}});
+  async function openScenario(name,personal=false) {
+    const owner='owner-'+name,patient=personal?privateActor:'patient-'+name,mode=personal?'personal':'demo';
+    if(!personal){
+      await call(owner,'/api/session');
+      const visit=await call(owner,'/api/visits',{});
+      await call(patient,'/api/pair',{token:visit.token,verificationCode:visit.verificationCode});
+    }
+    const context=await browser.newContext({extraHTTPHeaders:actorHeaders(patient)});
     context.setDefaultTimeout(10_000);
     // Use the local gateway identity only for the local worker.
     await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     const errors = [];
     context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
     const original = await context.newPage();
-    await original.goto(origin+'/#intake');
+    await original.goto(origin+(personal?'/#my-profile':'/#intake'));
+    if(personal){
+      await original.getByRole('heading',{name:'My private profile'}).waitFor();
+      assert.equal(await original.getByRole('button',{name:/Load fictional profile/}).count(),0);
+      assert.equal(await original.getByText('Synthetic chart',{exact:true}).count(),0);
+    }
     await original.getByRole('button',{name:/^Use ChatGPT context/i}).click();
-    await original.getByRole('button',{name:/Enable one ChatGPT draft/i}).click();
     await original.getByText('Ready for one draft',{exact:true}).waitFor();
-    return {owner,patient,context,original,errors};
+    const prompt=await original.locator('blockquote').innerText();
+    assert.match(prompt,/school, work, schedule/i);assert.match(prompt,/remembered context/i);
+    assert.match(prompt,personal?/my private profile/:/fictional patient/);
+    return {owner,patient,context,original,errors,mode,endpoint:'/api/'+(personal?'personal-profile':'profile')};
   }
-
-  async function prepare(patient,statements) {
-    const rpc = await call(patient,'/mcp',{jsonrpc:'2.0',id:17,method:'tools/call',params:{
-      name:'prepare_visit_review',arguments:{synthetic:true,statements},
-    }});
+  async function prepare(scenario,input) {
+    const old=typeof input[0]==='string';
+    const args=old?{synthetic:true,statements:input}:{mode:scenario.mode,facts:input};
+    const rpc=await call(scenario.patient,'/mcp',{jsonrpc:'2.0',id:17,method:'tools/call',params:{name:'prepare_visit_review',arguments:args}});
     assert(!rpc.result.isError,rpc.result.content[0].text);
-    const result = rpc.result.content.map(c=>c.text ?? '').join('\n');
-    const match = result.match(/\]\((https?:\/\/[^)\s]+)\)/);
+    const result=rpc.result.content.map(c=>c.text??'').join('\n');
+    const match=result.match(/\]\((https?:\/\/[^)\s]+)\)/);
     assert(match,'The tool must return a clickable review link.');
-    const link = new URL(match[1]);
-    assert.equal(link.origin,origin);
-    assert.equal(link.pathname,'/');
-    assert.match(link.search,/^\?review=[0-9a-f]{64}$/);
-    assert.equal(link.hash,'');
-    for (const s of statements) assert(!result.includes(s),'The tool response exposed draft text outside Wardlight.');
-    assert.equal((await call(patient,'/api/visit')).findings.length,0,'The draft was recorded before patient review.');
+    const link=new URL(match[1]);
+    assert.equal(link.origin,origin);assert.equal(link.pathname,'/');assert.equal(link.hash,'');
+    assert.match(link.searchParams.get('review'),/^[0-9a-f]{64}$/);
+    assert.equal(link.searchParams.get('profile'),scenario.mode==='personal'?'personal':null);
+    for(const f of input)assert(!result.includes(old?f:f.value),'Tool response exposed draft content.');
+    assert.equal((await call(scenario.patient,scenario.endpoint)).version,0);
     return link.href;
   }
-
-  async function saveFirst(page,scenario,statements) {
-    await page.getByRole('heading',{name:'Review each excerpt'}).waitFor();
-    const excerpts = await page.locator('article blockquote').allTextContents();
-    assert.deepEqual(excerpts,statements);
-    const review = page.getByRole('combobox',{name:/^Review decision for excerpt 1\b/});
-    assert.equal(await review.inputValue(),'skip');
-    await review.selectOption('accept');
-    await page.getByRole('button',{name:'Continue to sharing'}).click();
-    await page.getByRole('checkbox',{name:/Use for visit care/}).check();
-    await page.getByRole('button',{name:'Submit sharing choices'}).click();
-    await page.getByRole('heading',{name:'Sharing choices saved'}).waitFor();
-    const stored = await call(scenario.patient,'/api/visit');
-    assert.equal(stored.findings.length,1);
-    assert.equal(stored.findings[0].quote,statements[0]);
-    assert.equal(stored.findings[0].speaker,'assistant');
-    assert.deepEqual(stored.findings[0].purposes,['care']);
-    await call(scenario.owner,'/api/role',{role:'clinician'});
-    const brief = await call(scenario.owner,'/api/brief');
-    assert.deepEqual(brief.findings.map(f=>f.value),[statements[0]]);
+  async function saveProfile(page,scenario,input) {
+    const values=input.map(f=>typeof f==='string'?f:f.value);
+    await page.getByRole('button',{name:'Save profile'}).waitFor();
+    assert.equal((await call(scenario.patient,scenario.endpoint)).version,0,'Opening a draft saved it too early.');
+    for(const v of values)await page.getByText(v,{exact:true}).first().waitFor();
+    await page.getByRole('button',{name:'Save profile'}).click();
+    await page.getByText('Profile saved',{exact:true}).waitFor();
+    const stored=await call(scenario.patient,scenario.endpoint);
+    assert.equal(stored.version,1);
+    assert.deepEqual(stored.facts.map(f=>f.value),values);
+    assert(stored.facts.every(f=>f.source==='chatgpt'&&!f.evidence));
+    if(typeof input[0]!=='string')assert.deepEqual(stored.facts.map(f=>f.context),input.map(f=>f.context));
+    if(scenario.mode==='demo'){
+      await call(scenario.owner,'/api/role',{role:'clinician'});
+      const brief=await call(scenario.owner,'/api/brief');
+      assert.deepEqual(brief.profile.facts.map(f=>f.value),values);
+    }else{
+      assert.deepEqual(stored.chartFacts,[]);assert.equal(stored.dataKind,'personal');
+      const session=await call(scenario.patient,'/api/session');
+      assert.equal(session.paired,false);
+      assert(page.url().endsWith('#my-profile'));
+    }
     assert.deepEqual(scenario.errors,[]);
   }
 
   const linked = await openScenario('link');
   try {
-    const statements = ['The fictional patient mentioned morning headaches.','The fictional patient mentioned a sleep diary.'];
-    const link = await prepare(linked.patient,statements);
-    const review = await linked.context.newPage();
+    const facts=[{field:'sleep',value:'Waking at dawn.',context:'Two or three nights this week.'},
+      {field:'communityProblems',value:'Evening buses stop running early.',context:'Reported after a fictional evening shift.'}];
+    const link=await prepare(linked,facts),review=await linked.context.newPage();
     await review.goto(link);
-    await saveFirst(review,linked,statements);
+    await saveProfile(review,linked,facts);
     assert(!review.url().includes('review='),'The review capability should be removed from the address bar.');
-    console.log('Passed short tool link, explicit review, and care-only clinical save through Chromium, workerd and D1.');
+    console.log('Passed structured ChatGPT profile, one-click pairing, short link and explicit save through local workerd and D1.');
   } finally {await linked.context.close()}
 
   const fallback = await openScenario('tab');
@@ -116,7 +128,7 @@ try {
     const statements = ['The fictional patient tried an earlier bedtime.'];
     await fallback.original.getByRole('button',{name:'Open my draft'}).click();
     await fallback.original.getByText(/ChatGPT has not prepared this draft yet/).waitFor();
-    await prepare(fallback.patient,statements);
+    await prepare(fallback,statements);
     const older = await fallback.context.newPage();
     await older.addInitScript(()=>{
       window.__legacyDecodeCount=0;
@@ -135,9 +147,22 @@ try {
     await older.getByRole('button',{name:'Enable a fresh draft'}).waitFor();
     await fallback.original.bringToFront();
     await fallback.original.getByRole('button',{name:/Open my draft/i}).click();
-    await saveFirst(fallback.original,fallback,statements);
+    await saveProfile(fallback.original,fallback,statements);
     console.log('Passed actionable recovery from a malformed legacy URL and opening the pending draft in the original patient tab.');
   } finally {await fallback.context.close()}
+  const personal=await openScenario('private',true);
+  try{
+    const facts=[{field:'school',value:'Fictional Evening Academy',context:'Synthetic test entry for owner-only storage.'}];
+    const link=await prepare(personal,facts),review=await personal.context.newPage();
+    await review.goto(link);
+    await saveProfile(review,personal,facts);
+    await review.goto(origin+'/#intake');
+    await review.getByRole('button',{name:'Open fictional visit'}).click();
+    await review.getByRole('heading',{name:'Patient profile',exact:true}).waitFor();
+    assert.equal((await call(personal.patient,'/api/profile')).version,0);
+    assert(!(await review.locator('main').innerText()).includes(facts[0].value));
+    console.log('Passed synthetic owner-only private flow without a paired visit or fictional chart.');
+  }finally{await personal.context.close()}
 } finally {
   if (browser) await browser.close();
   await worker.dispose();

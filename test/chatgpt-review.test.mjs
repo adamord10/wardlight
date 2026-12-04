@@ -79,7 +79,7 @@ test('the browser validates the v2 envelope and 96-bit IV before attempting decr
   const malformed=[
     null,[],{...good,ok:false},{...good,extra:1},{iv:null,ciphertext:good.ciphertext},
     {...good,iv:'A'.repeat(15)},{...good,ciphertext:'A'.repeat(21)},
-    {...good,ciphertext:'A'.repeat(23)+'='},{...good,ciphertext:'A'.repeat(2424)}
+    {...good,ciphertext:'A'.repeat(23)+'='},{...good,ciphertext:'A'.repeat(100000)}
   ];
   for (value of malformed) await assert.rejects(openChatGPTReview(code), /incomplete or damaged|unrecognized format/i);
 });
@@ -126,4 +126,13 @@ test('server expiry and pending messages survive the transport and can be retrie
   await assert.rejects(openChatGPTReview(code), /expired/);
   await assert.rejects(openChatGPTReview(code), /not ready/);
   assert.deepEqual(await openChatGPTReview(code),statements);
+});
+
+test('structured drafts support detailed context and stay in their selected destination', async t => {
+  const facts = Array.from({length:40},(_,i)=>({field:'clinicalNarrative',value:'Detail '+i,context:'Detailed background. '.repeat(20).trim()}));
+  const response = await envelope(encodedJson({mode:'personal',facts}));
+  const calls = mockRedeem(t,response);
+  assert.deepEqual(await openChatGPTReview(code,'personal'),{mode:'personal',facts});
+  assert.deepEqual(calls[0],{code,mode:'personal'});
+  await assert.rejects(openChatGPTReview(code),/unrecognized format/i);
 });

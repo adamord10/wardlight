@@ -1,11 +1,12 @@
 import {h,icon,api,btn,badge,head,cardHead,panel,stat,empty,fmt,pct,copyText,toast,errorText,field,select} from './ui.mjs'
 import {intakePage,briefPage} from './visit.mjs'
 import {panelPage} from './panels.mjs'
+import {patientsPage} from './patients.mjs'
 import {wavesPage,inboxPage,signalsPage,surveyPage} from './polls.mjs'
 import {openChatGPTDraft,openChatGPTReview} from './chatgpt-review.mjs'
 
 const pages = {
-  overview:['Overview','overview','planner'], intake:['Visit intake','intake','patient'], brief:['Visit brief','brief','clinician'],
+  overview:['Overview','overview','planner'], intake:['Visit intake','intake','patient'], brief:['Visit brief','brief','clinician'], patients:['Patient directory','group','clinician'], 'my-profile':['My private profile','intake',null],
   signals:['Community signals','signals','planner'], panels:['Panel builder','panel','planner'], waves:['Poll waves','waves','planner'],
   inbox:['Delivery inbox','inbox','outreach'], guide:['Demo guide','help',null], team:['Team access','group',null]
 }
@@ -19,12 +20,12 @@ const roleNames={planner:'Community planner',patient:'Patient',outreach:'Outreac
 function shell(key,body){
   const facilitator=session.roles.length>1
   const group=(name,keys)=>{const allowed=keys.filter(k=>session.roles.includes(pages[k][2]));return allowed.length?navGroup(name,allowed,key):null}
-  const sidebar=h('aside',{class:'sidebar','aria-label':'Workspace'},brand(),group('Visit workspace',['intake','brief']),group('Community',['overview','signals','panels','waves']),group('Outreach',['inbox']),
+  const sidebar=h('aside',{class:'sidebar','aria-label':'Workspace'},brand(),group('Visit workspace',['intake','patients','brief']),session.personalProfile&&navGroup('Personal',['my-profile'],key),group('Community',['overview','signals','panels','waves']),group('Outreach',['inbox']),
     h('div',{class:'navfoot'},facilitator&&navLink('team',key),facilitator&&navLink('guide',key),h('div',{},h('span',{class:'avatar'},icon('hospital',17)),h('span',{},h('strong',{},'Harbor Hospital'),h('small',{},'Fictional NYC site')))))
   const layout=h('div',{class:'layout'},sidebar)
   const toggle=btn('Menu',()=>layout.classList.toggle('open'),'mobileMenu','menu')
   const top=h('header',{class:'topbar'},h('div',{class:'row'},toggle,h('div',{class:'hospital'},icon('hospital',18),'Harbor Hospital')),
-    h('div',{class:'toptools'},h('span',{class:'roletxt'},roleNames[session.role]),badge('Synthetic demo','mint')))
+    h('div',{class:'toptools'},h('span',{class:'roletxt'},roleNames[session.role]),badge(key==='my-profile'?'Private profile':'Synthetic demo','mint')))
   layout.append(h('div',{class:'content'},top,h('main',{id:'main',class:'workspace',tabindex:'-1'},body)))
   app.replaceChildren(layout)
 }
@@ -37,11 +38,12 @@ function schedule(){
     let key=cleanKey()
     const home={patient:'intake',planner:'overview',clinician:'brief',outreach:'inbox',admin:'guide'}[session.role]||'intake'
     if(!Object.hasOwn(pages,key)) key=home
-    if(session.roles.length===1 && (!pages[key][2] || !session.roles.includes(pages[key][2]))) key=home
+    if(key==='my-profile' && !session.personalProfile) key=home
+    if(key!=='my-profile' && session.roles.length===1 && (!pages[key][2] || !session.roles.includes(pages[key][2]))) key=home
     const role=pages[key][2]
     if(role&&session.role!==role){ await api('role',{role}); session={...session,role} }
-    const ctx={session,go,refresh:schedule,shared,openPair,showGuide:()=>go('guide')}
-    const views={overview:overviewPage,intake:intakePage,brief:briefPage,signals:signalsPage,panels:panelPage,waves:wavesPage,inbox:inboxPage,guide:guidePage,team:teamPage}
+    const ctx={profileMode:key==='my-profile'?'personal':'demo',session,go,refresh:schedule,shared,openPair,showGuide:()=>go('guide')}
+    const views={'my-profile':intakePage,overview:overviewPage,intake:intakePage,patients:patientsPage,brief:briefPage,signals:signalsPage,panels:panelPage,waves:wavesPage,inbox:inboxPage,guide:guidePage,team:teamPage}
     const content=await views[key](ctx)
     if(turn!==generation) return
     shell(key,content); document.title='Wardlight · '+title(key); window.scrollTo(0,0)
@@ -90,25 +92,25 @@ function teamPage(){const roles=select([['clinician','Clinician · assigned visi
         invitation.replaceChildren(h('div',{class:'receipt'},h('h3',{},'Invitation ready'),h('p',{},roleNames[result.role]+' · Expires '+new Date(result.expiresAt).toLocaleTimeString()),h('div',{class:'actions'},btn('Copy invitation link',()=>copyText(url))),h('small',{class:'mono'},url)))
       },'primary','plus')),invitation),
     panel(cardHead('Patient device','Patients join through a separate visit link and check-in code.'),btn('Pair a phone',openPair,'secondary','qr')))}
-function guidePage(ctx){return h('div',{class:'stack'},head('Demo guide','A five-minute patient-first demonstration with fictional information.'),
-  panel(cardHead('Patient to clinician','About three minutes'),h('ol',{},h('li',{},'Open the fictional visit. Choose Use ChatGPT context on the hosted site and enable one draft. In ChatGPT, invoke Wardlight on your fictional case and open its review link.'),h('li',{},'For a reproducible archive demonstration choose Search chat history, then Search fictional chat history. Watch Wardlight find relevant excerpts across several conversations.'),h('li',{},'Review the source, accept two items, correct a third, and approve visit care. Answer the medication follow-up. Open Visit brief to inspect the patient’s correction alongside the chart.')),btn('Open visit intake',()=>ctx.go('intake'),'primary')),
-  panel(cardHead('Planner to outreach','About two minutes with a prepared wave'),h('ol',{},h('li',{},'Open Panel builder. Preview 250 seats across the city and freeze the draw.'),h('li',{},'Switch to the economic preset and compare its frame. Open a community signal to draft a poll.'),h('li',{},'For the live walkthrough, prepare a wave and a recorded phone reply before presenting. Show its invited and respondent distributions.'),h('li',{},'For a full run, save a draft, release and dispatch it from Delivery inbox, and submit one private-link reply and one phone reply.')),btn('Open panel builder',()=>ctx.go('panels'))),
-  panel(cardHead('Where the findings come from'),h('p',{},'Inside ChatGPT, the model can send relevant fictional context to the Wardlight tool when you ask. Review these items as assistant-authored statements. Archive search runs locally and preserves the original speaker, quote and message locator.')))}
+function guidePage(ctx){return h('div',{class:'stack'},head('Demo guide','A five-minute pre-visit intake with a fictional patient.'),
+  panel(cardHead('Build the profile'),h('ol',{},h('li',{},'Open Visit intake and start the fictional visit.'),h('li',{},'Use ChatGPT context, search the fictional chat history, or enter details yourself. The reason for the visit can stay unknown.'),h('li',{},'Review the profile, add missing information and save. Each item has a source and space for context.')),btn('Open visit intake',()=>ctx.go('intake'),'primary')),
+  panel(cardHead('Find the patient and build a panel'),h('p',{},'In Patient directory, choose Entered intakes for saved profiles in this workspace. Seeded examples shows the fictional population. In Panel builder, choose Entered intakes to draw from the people who completed intake here.'),h('div',{class:'actions'},btn('Patient directory',()=>ctx.go('patients')),btn('Panel builder',()=>ctx.go('panels')))))}
 async function boot(){
   const params=new URLSearchParams(location.search)
   if(params.has('review') || params.get('handoff')==='1'){
     const fragment=location.hash.slice(1)
-    history.replaceState(null,'','/#intake')
+    const personal=params.get('profile')==='personal'
+    history.replaceState(null,'',personal?'/#my-profile':'/#intake')
     try{
       session=await api('session')
-      if(!session.chatgptHandoff || !session.paired || session.role!=='patient') throw new Error('Open the visit as the same paired patient and request a fresh review link.')
-      shared.chatgptDraft=params.has('review')?await openChatGPTReview(params.get('review')):await openChatGPTDraft(fragment)
+      if(!session.chatgptHandoff || (personal ? !session.personalProfile : !session.paired || session.role!=='patient')) throw new Error('Open the visit as the same paired patient and request a fresh review link.')
+      shared.chatgptDraft=params.has('review')?await openChatGPTReview(params.get('review'),personal?'personal':'demo'):await openChatGPTDraft(fragment)
       window.addEventListener('hashchange',schedule)
       schedule()
     }catch(err){
       app.replaceChildren(h('main',{id:'main',class:'standalone'},brand(),panel(head('ChatGPT draft unavailable',errorText(err)),
         h('p',{},'If you still have the original Wardlight tab open, choose Open my draft there. You can also enable a fresh draft for this visit.'),
-        h('div',{class:'actions'},h('a',{href:'/?draft-setup=1#intake',class:'btn primary'},'Return to ChatGPT setup'),h('a',{href:'/',class:'btn secondary'},'Return to intake')))))
+        h('div',{class:'actions'},h('a',{href:personal?'/?draft-setup=1#my-profile':'/?draft-setup=1#intake',class:'btn primary'},'Return to ChatGPT setup'),h('a',{href:'/',class:'btn secondary'},'Return to intake')))))
     }
     return
   }
@@ -127,7 +129,8 @@ async function boot(){
     app.replaceChildren(h('main',{id:'main',class:'standalone'},brand(),panel(head('Pair your visit','Harbor Hospital · Fictional patient check-in'),field('Check-in code',code,'Your demo facilitator has the code.'),h('div',{class:'actions'},confirm),feedback)));return
   }
   session=await api('session')
-  if(params.get('draft-setup')==='1'){shared.recoverChatGPT=true;history.replaceState(null,'','/#intake')}
+  if(params.get('profile')==='personal' && session.personalProfile) history.replaceState(null,'','/#my-profile')
+  if(params.get('draft-setup')==='1'){shared.recoverChatGPT=true;history.replaceState(null,'',location.hash==='#my-profile'&&session.personalProfile?'/#my-profile':'/#intake')}
   window.addEventListener('hashchange',schedule)
   schedule()
 }

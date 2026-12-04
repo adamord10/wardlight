@@ -1,0 +1,43 @@
+.directory-counts{display:flex;gap:1rem 2rem;flex-wrap:wrap;margin:-.2rem 0 1.4rem}
+.directory-counts>div{display:flex;align-items:baseline;gap:.5rem}
+.directory-counts span,.cohort-counts{font-size:.88rem;color:var(--muted)}
+.directory-counts strong{font-variant-numeric:tabular-nums}
+.directory-layout{display:grid;grid-template-columns:minmax(235px,.78fr) minmax(0,1.5fr);gap:1rem;align-items:start}
+.directory-list,.directory-detail{min-width:0}
+.directory-controls{display:grid;gap:.7rem;margin:1rem 0}
+.directory-results{margin-top:.7rem}
+.directory-patient{display:flex;align-items:center;gap:.65rem;width:100%;padding:.7rem .65rem;background:transparent;border:1px solid transparent;border-bottom-color:var(--line);border-radius:5px;text-align:left;color:var(--ink)}
+.directory-patient:hover{background:#f0f5f3}
+.directory-patient.selected{border-color:#aacbbf;background:#eaf4ef}
+.directory-avatar{display:grid;place-items:center;color:#44766a;background:#eef3f1;border-radius:50%;width:30px;height:30px;flex:none}
+.directory-row-copy{display:grid;gap:.08rem;overflow-wrap:anywhere}
+.directory-row-copy small{font-size:.8rem}
+.directory-pages{display:flex;justify-content:space-between;align-items:center;gap:.4rem;margin-top:1rem}
+.directory-pages .btn{min-height:36px;padding:.4rem .6rem}
+.directory-pages button:disabled{cursor:default}
+.patient-profile-title{font-size:clamp(1.35rem,2.2vw,1.9rem);letter-spacing:-.045em;margin:.6rem 0 .25rem;overflow-wrap:anywhere}
+.patient-profile-id{overflow-wrap:anywhere}
+.patient-section{margin:1rem 0 0}
+.patient-chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0 0}
+.patient-chips .badge{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.patient-values{margin:.3rem 0;padding-left:1.15rem}
+.patient-group{padding-top:1rem;margin-top:1rem;border-top:1px solid var(--line)}
+.patient-fact{padding:.65rem 0;overflow-wrap:anywhere}
+.patient-fact+.patient-fact{border-top:1px solid #e9efed}
+.patient-fact h4{font-size:.88rem;font-weight:620;color:var(--muted);margin:0 0 .15rem}
+.patient-value{font-weight:590;white-space:pre-line}
+.patient-context{margin-top:.4rem;font-size:.85rem;color:var(--muted);display:grid;grid-template-columns:minmax(66px,auto) minmax(0,1fr);gap:.5rem}
+.patient-context>strong{color:#38564f}
+.patient-kv{margin:0}
+.patient-kv>div{display:flex;gap:.45rem;flex-wrap:wrap;margin:.13rem 0}
+.patient-kv dt{font-weight:600}
+.patient-kv dd{margin:0;min-width:0}
+.patient-unknowns{margin-top:.4rem;background:#f7faf8}
+.patient-unknowns ul{font-size:.9rem;color:var(--muted);padding-left:1.1rem}
+.btn.directory-back{display:none}
+.cohort-counts{margin:.4rem 0 .9rem}
+@media(max-width:850px){
+  .directory-layout{grid-template-columns:minmax(0,1fr)}
+  .directory-layout:not(.show-detail) .directory-detail,.directory-layout.show-detail .directory-list{display:none}
+  .directory-layout.show-detail .btn.directory-back{display:inline-flex}
+}

@@ -2,6 +2,7 @@ import { assets } from 'wardlight:public-assets';
 import { route } from '../src/server/api.mjs';
 import { demand, Fault } from '../src/server/core.mjs';
 import { d1Transaction } from './d1.mjs';
+import {canOpenPersonalProfile, personalProfile} from './personal-profile.mjs';
 import { handleMcp } from './mcp.mjs';
 import { permitHandoff, redeemReviewLink } from './chatgpt-handoff.mjs';
 
@@ -40,10 +41,11 @@ export default {
     try {
       const url = new URL(request.url);
       const identity = request.headers.get('oai-authenticated-user-id');
+      const allowPersonal = canOpenPersonalProfile(env,identity,request.headers.get('oai-authenticated-user-email'));
       if (url.pathname === '/mcp') {
         demand(request.method === 'POST',405,'Use POST for this endpoint.');
         const body = await readBody(request);
-        return json(await handleMcp(body,identity,() => d1Transaction(env.DB,identity)));
+        return json(await handleMcp(body,identity,() => d1Transaction(env.DB,identity),allowPersonal));
       }
       if (!url.pathname.startsWith('/api/')) {
         demand(['GET','HEAD'].includes(request.method), 405, 'Method unavailable.');
@@ -61,17 +63,21 @@ export default {
       const origin = request.headers.get('origin');
       demand(request.headers.get('sec-fetch-site') !== 'cross-site' && (!origin || origin === url.origin),403,'Open this request from the demo.');
       const body = request.method === 'POST' ? await readBody(request) : {};
+      if (url.pathname === '/api/personal-profile') {
+        demand(allowPersonal,403,'Only the owner can open this private profile.');
+        return json(await personalProfile(env.DB,identity,env.WARDLIGHT_PROFILE_KEY,request.method,body));
+      }
       const tx = d1Transaction(env.DB, identity);
       if (url.pathname === '/api/chatgpt/permit' || url.pathname === '/api/chatgpt/redeem') {
         demand(request.method === 'POST',405,'Use POST for this operation.');
-        const result = url.pathname.endsWith('/permit') ? await permitHandoff(tx,identity,url.origin,body) : await redeemReviewLink(tx,identity,body);
+        const result = url.pathname.endsWith('/permit') ? await permitHandoff(tx,identity,url.origin,body,allowPersonal) : await redeemReviewLink(tx,identity,body,allowPersonal);
         await tx.commit();
         return json(result);
       }
       // Sites authenticates every request. Session cookies from the localhost app play no role here.
       const result = await route(tx, request.method, url.pathname, url.searchParams, body, null, () => {});
       await tx.commit();
-      return json(url.pathname === '/api/session' && request.method === 'GET' ? {...result,chatgptHandoff:true} : result);
+      return json(url.pathname === '/api/session' && request.method === 'GET' ? {...result,chatgptHandoff:true,personalProfile:allowPersonal} : result);
     } catch (error) {
       if (error instanceof Fault) return json({ error: error.message }, error.status);
       // Never log submitted text, identity headers or an invitation URL.

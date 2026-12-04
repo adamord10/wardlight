@@ -1,6 +1,6 @@
 # Wardlight
 
-Wardlight lets a patient bring a conversation from their own ChatGPT account into a fictional hospital visit. The patient chooses each excerpt, corrects mistakes, and decides what the clinician can see. A separate research grant can contribute to a community signal and to recruitment for a panel.
+Wardlight builds a pre-visit patient profile from ChatGPT context, local conversation exports, patient entries, and available chart fields. A signed-in synthetic workspace includes a patient directory, community signals, research panels and simulated outreach. The hosted owner can also maintain a private personal profile.
 
 ## Start a local rehearsal
 
@@ -19,26 +19,25 @@ The Node server stores rehearsal work in `.data/wardlight.sqlite`. The default p
 
 ## Five-minute presentation
 
-| Time | Presenter action | What a judge can verify |
-| --- | --- | --- |
-| Before presenting | Sign in to the private Wardlight site and ChatGPT with the same account. Connect the Wardlight plugin if prompted and create a fictional patient chat. Prepare a frozen city panel and a released poll. Keep the local demo open in another browser. | The sample archive and its search both work offline. |
-| 0:00–1:00 | Open the fictional visit and choose **Use ChatGPT context → Enable one ChatGPT draft**. In ChatGPT, invoke Wardlight and ask it to prepare the fictional headache visit using relevant context. Open the review link it returns. To show exact original quotes, choose **Search chat history → Search fictional chat history** instead. | The first path produces a ChatGPT-authored draft. The second searches four sample conversations, finds matches in two, and excludes the unrelated chats. |
-| 1:00–2:00 | Accept two useful excerpts, correct a third, and skip unrelated material. Set the destination on each excerpt. Turn on visit care and answer the chart question with **I did not fill it or take it.** | A correction is the patient's statement. The original assistant text retains its attribution. |
-| 2:00–3:00 | Submit and open **Visit brief** as the clinician. Expand the approved source and the chart discrepancy. | The chart has an order and an active medication entry. The brief preserves the patient's reported nonuse. |
-| 3:00–4:00 | Open **Panel builder** and preview **Across the city** at 250 seats. Freeze it and switch to the economic preset. | Five real borough benchmarks, fictional people, a reproducible draw, and fixed membership after freezing. |
-| 4:00–5:00 | Open the prepared poll. Compare invited, reached and recorded replies by borough. Turn on scenario replies in the simulated delivery inbox if desired. | Reply shares and invitation shares use explicit denominators. Scenario replies have their own count. |
+| Time | Presenter action |
+| --- | --- |
+| First minute | Open **Visit intake**, start the fictional visit and select **Load fictional profile**. For a live ChatGPT handoff, choose **Use ChatGPT context**, send the displayed request in ChatGPT and return to the draft. |
+| Second minute | Open the home, school and health sections. Read a fact with its source and context. Use **Show missing fields** and add one detail from the patient. |
+| Third minute | Choose **Save profile**. Open **Patient directory**, select **Entered intakes** and find the saved person. Select **Seeded examples** to explore the 1,600 fictional patients. |
+| Fourth minute | Open **Panel builder**, switch its population to **Entered intakes**, set a feasible size, preview and freeze the panel. |
+| Fifth minute | Open a prepared poll wave or the community signals page. Show the difference between one person's reported access problem and a published group count. |
 
-For the research opt-in branch, accept the sample patient's pharmacy-hours statement for research. Enter a fictional adult age and borough and select a permitted contact channel. The pharmacy-hours contributor count increases by one. The new profile can enter the contactable frame. A care-only review produces a brief without this change.
+A visitor who signs in from the base URL starts a separate demo workspace. To collect several fictional intakes in the same workspace, use **Pair a phone** for each participant. Staff join that workspace using an assigned role link. An entered profile with a missing or ineligible age is visible in the directory and can be completed before the adult panel draw.
 
-## What connecting your account means
+## ChatGPT and other sources
 
-**Use ChatGPT context** runs inside the patient's ChatGPT conversation. In a paired visit, enable a draft, then invoke the Wardlight plugin in ChatGPT, for example: “@Wardlight, prepare my fictional morning-headache visit using the relevant context you have.” The model can use relevant conversational context and, where available and enabled, remembered context. It selects up to six short statements to send to Wardlight's tool. A web sign-in grants identity. It does not expose a personal account's transcript library. ChatGPT governs which context is available to a tool. [OpenAI sign-in scopes](https://developers.openai.com/siwc/quickstart) · [App context boundaries](https://developers.openai.com/plugins/guides/security-privacy#chat-context-boundaries)
+**Use ChatGPT context** prepares a short-lived handoff for the current profile. Send its request to Wardlight in ChatGPT. The tool accepts up to 80 field values with supporting context, including school, work, neighborhood, family, medical purchases, symptoms, health questions and community concerns. It works before anyone has given a reason for the visit. Race and finances are recorded from stated information. ChatGPT chooses relevant information from the conversation and memories available to it. Signing in does not give Wardlight an account-wide transcript API. [ChatGPT Memory](https://help.openai.com/en/articles/8590148-memory-in-chatgpt)
 
-The tool encrypts the fictional statements and returns a short, one-use review link. Open the link using the same signed-in patient account, or return to the Wardlight tab where you granted permission and select **Open my draft**. The hosted service holds the encrypted draft temporarily. The review code is needed to decrypt it. The patient can accept, edit or skip each statement before submitting the visit. The record labels this source **ChatGPT context**, with the assistant as author. An original transcript quotation and message date cannot be verified through this path. Permission lasts ten minutes, and a prepared draft is available for up to five minutes. To replace a broken or expired link, choose **Return to ChatGPT setup → Enable a fresh draft** and invoke Wardlight again. If your ChatGPT account does not show Wardlight, look in Plugins under your personal plugins, install or connect it if available, then open a fresh chat and select it.
+Open the short review link or choose **Open my draft** in the original tab. Fill gaps and correct the result, then choose **Save profile**. A connection lasts ten minutes and a prepared draft lasts up to five minutes. **Enable a fresh draft** replaces an expired handoff. Earlier versions of the plugin can finish their short fictional drafts. Use a fresh ChatGPT conversation with the refreshed Wardlight plugin to get the structured profile.
 
-**Search chat history** runs a Web Worker on this device. Choose a ChatGPT export ZIP or conversation JSON once to search the active branches of supported chats. Search uses topic keywords and nearby relevant actions. It ranks a bounded set of matches, displays coverage, and preserves original authors, dates and message locators. It skips ambiguous branches. You can change the visit topic, search a freshly downloaded export, or use the bundled fictional archive for the same workflow. The clinic receives only approved excerpts. This source is a snapshot.
+**Search chat history** indexes an export ZIP or conversation JSON in the browser. It looks for stated details on supported active branches, retains the author and locator, and shows coverage. **Import selected chats** lets you select a specific thread and branch. **Patient form** supports manual completion. The demo displays available chart fields with their source. An authorized hospital record integration would be needed to fill gaps from a live hospital system.
 
-**Import selected chats** also accepts a standard export ZIP, conversation JSON or numbered shard. Choose one thread and branch on the device. Supported archives contain up to 64 MiB of conversation JSON and use stored or deflated ZIP entries. Attachments stay outside the import. Request an export before demo day. Availability varies by account. [OpenAI export guide](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) · [Conversation export formats](https://help.openai.com/en/articles/9106926-transfer-exported-conversations-between-chatgpt-accounts)
+**My private profile** is a separate hosted destination for the configured owner. It supports personal ChatGPT drafts, local archive imports and manual entry. The verified Sites email and identity gate the endpoint. Facts are encrypted with AES-GCM in a separate D1 table. The shared patient directory, panel and simulated chart use the fictional workspace. Preserve the deployment's key when redeploying to retain access to previously saved private profiles.
 
 ## Hosting and pilot access
 
@@ -50,14 +49,14 @@ You can run the local demo immediately after installing dependencies. To host yo
 
 The PRD specifies Supabase Postgres for the prototype. The hosted Sites edition uses D1 for its shared workspace store. The Node edition supports SQLite and PostgreSQL. The normalized clinical schema and its RLS tests are included separately. Hosted authentication, the patient data import, and the signed-in ChatGPT tab are three independent operations.
 
-The first hosted release is owner-private. When the roster is ready, grant the intended people viewer access using the site's sharing controls and hand them their assigned-role links. Creating a role link does not email anyone. Rebuild the linked Sites project with `npm run build:site`. The build reads `.openai/hosting.json`, bundles the Worker and UI, and includes the D1 migration under `dist/.openai/drizzle`. Deploy the resulting version using the Sites source and private-publish workflow.
+Site sharing is configured independently of clinical roles. The demonstration allows signed-in link visitors to open their own workspace. For a personal profile, configure the server-side Site secrets `WARDLIGHT_PERSONAL_OWNER_EMAIL` and `WARDLIGHT_PROFILE_KEY` (32 random bytes encoded as 64 hexadecimal characters). Without these settings the hosted build offers only fictional workspaces. Rebuild with `npm run build:site`, which packages the Worker, static assets and D1 migrations.
 
 ## Data and safeguards
 
 - The synthetic pool begins with **1,600 people**. Research consent, authorized contact, relevant clinical evidence, missing fields and exclusions determine each draw's frame. The reference snapshot is December 3, 2026. Invitation expiry and poll schedules use the actual clock.
 - The Census reference is the **2019–2023 ACS five-year B01001**. Five original county rows are included offline. Summing adult age cells gives **6,776,005 NYC adults**. The 250-seat default draw allocates **39 Bronx, 76 Brooklyn, 52 Manhattan, 69 Queens and 14 Staten Island** seats. These are opt-in participants balanced on borough. [Census definitions](https://api.census.gov/data/2023/acs/acs5/groups/B01001.html)
-- The care brief reads a synthetic FHIR R4 bundle. The source archive and skipped excerpts stay local. Only reviewed data enters a submission. Survey invitations, phone calls and delivery receipts are simulated. The planner sees aggregate results. Participant or operator input and generated scenario replies are counted separately.
-- Exhibit features include grant withdrawal, stale review detection, idempotent writes, immutable panel draws, clinical test event filtering, multi-dimensional targets, question versioning, opt-outs, and separate reach and response denominators. Sparse community breakdowns are suppressed. The local and hosted stores hold fictional records only.
+- The pre-visit profile can use matched fields from a synthetic FHIR R4 bundle. Source archives stay in the browser. Facts and their source notes are sent when the patient saves. Survey invitations, phone calls and delivery receipts are simulated. The planner sees aggregate results. Participant or operator input and generated scenario replies are counted separately.
+- Exhibit features include grant withdrawal, stale review detection, idempotent writes, immutable panel draws, clinical test event filtering, multi-dimensional targets, question versioning, opt-outs, and separate reach and response denominators. Sparse community breakdowns are suppressed. The local store and the shared hosted workspaces hold fictional records. The optional private hosted profile uses its own encrypted table.
 
 ## RPP avatar export
 
@@ -77,6 +76,7 @@ Each participant needs a stable `id` for deduplication. The export checks adult 
 npm test
 npm run test:browser
 npm run test:history
+npm run test:directory
 ```
 
 The browser suite uses an installed Chromium-family browser. Set `BROWSER_PATH` to the executable if the standard location is unavailable. The SQL authorization checks and database prerequisites are in [supabase/README.md](supabase/README.md).
@@ -85,7 +85,7 @@ Run `npm run test:handoff` to exercise the ChatGPT review link and its recovery 
 
 ## Remaining release work
 
-This release is a synthetic technical pilot with one fictional encounter per workspace. A live hospital deployment still needs hospital identity matching, clinical assignments and EHR integration, deployment-specific retention and auditing, approved processors, and real transport operations. The extended tag catalog, admin configuration UI, reserve substitutions, reminder scheduling and ambiguous provider-send reconciliation remain open PRD items. Patient data entry and research profiles cover a subset of the full field catalog. The authenticated ChatGPT tool prepares a draft for patient review. Continuous account-wide transcript synchronization has no implementation in this pilot. The access model, classifier and sample performance have not been validated in a clinical setting.
+This release supports multiple entered patient profiles per synthetic workspace. A live hospital deployment still needs hospital identity matching, clinical assignments and EHR integration, deployment-specific retention and auditing, approved processors, and real transport operations. The extended tag catalog, admin configuration UI, reserve substitutions, reminder scheduling and ambiguous provider-send reconciliation remain open PRD items. The authenticated ChatGPT tool prepares a draft for patient review. Continuous account-wide transcript synchronization has no implementation in this pilot. The access model, classifier and sample performance have not been validated in a clinical setting.
 
 ## Attribution
 

@@ -27,14 +27,14 @@ async function readPublic(directory) {
   }
 }
 await readPublic(join(root,'public'));
-for (const file of ['index.mjs','sources.mjs','review.mjs','brief.mjs','auto-search.mjs']) {
+for (const file of ['index.mjs','sources.mjs','review.mjs','brief.mjs','auto-search.mjs','profile.mjs','profile-search.mjs','profile-draft.mjs']) {
   await register('/src/intake/' + file, join(root,'src','intake',file));
 }
 await mkdir(join(dist,'server'),{recursive:true});
 await mkdir(join(dist,'.openai'),{recursive:true});
 await build({
   absWorkingDir: root, entryPoints:['hosted/worker.mjs'], outfile:'dist/server/index.js',
-  bundle:true, platform:'neutral', target:'es2022', format:'esm', external:['node:crypto'],
+  bundle:true, platform:'neutral', target:'es2022', format:'esm', external:['node:crypto','node:buffer'],
   legalComments:'inline', plugins:[{name:'wardlight-site',setup(builder) {
     builder.onResolve({filter:/^wardlight:public-assets$/},()=>({path:'assets',namespace:'wardlight'}));
     builder.onResolve({filter:/benchmark\.mjs$/},args => {

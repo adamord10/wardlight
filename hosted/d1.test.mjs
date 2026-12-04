@@ -6,6 +6,7 @@ import { d1Transaction } from './d1.mjs';
 import { route } from '../src/server/api.mjs';
 import { createHash } from 'node:crypto';
 import { createReviewLink, permitHandoff, redeemReviewLink } from './chatgpt-handoff.mjs';
+import {canOpenPersonalProfile, personalProfile} from './personal-profile.mjs';
 import { handleMcp } from './mcp.mjs';
 
 function fixture() {
@@ -13,11 +14,12 @@ function fixture() {
   sqlite.exec('PRAGMA foreign_keys=ON;');
   sqlite.exec(readFileSync(new URL('./drizzle/0000_wardlight.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('./drizzle/0001_chatgpt_handoffs.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('./drizzle/0002_private_profiles.sql',import.meta.url),'utf8'));
   const db = {
     prepare(sql) {
       return { bind(...args) {
         const query = sqlite.prepare(sql);
-        return { first: async () => query.get(...args), execute: () => ({ results:query.all(...args) }) };
+        return { first: async () => query.get(...args), run: async () => ({meta: {changes:query.run(...args).changes}}), execute: () => ({ results:query.all(...args) }) };
       } };
     },
     async batch(stmts) {
@@ -219,5 +221,38 @@ test('short review links and the browser resume code share one encrypted, patien
   await prepare();
   sqlite.exec('UPDATE wl_chatgpt_handoffs SET expires=1');
   await assert.rejects(redeem(expiring.resumeCode),{status:410});
+});
+
+test('private profiles stay encrypted, identity-scoped and separate from demo patient lookups', async t => {
+  const {db,call,sqlite}=fixture(); t.after(()=>sqlite.close());
+  const key='a5'.repeat(32), env={WARDLIGHT_PERSONAL_OWNER_EMAIL:'private@example.invalid',WARDLIGHT_PROFILE_KEY:key};
+  assert.equal(canOpenPersonalProfile(env,'person','PRIVATE@example.invalid'),true);
+  assert.equal(canOpenPersonalProfile(env,'other','other@example.invalid'),false);
+  assert.equal(canOpenPersonalProfile({},'person','private@example.invalid'),false);
+  const facts=[{field:'occupation',value:'Private test role',context:'Explicitly stated',source:'patient'}];
+  await call('person','session'); await call('other','session');
+  assert.equal((await personalProfile(db,'person',key,'POST',{expectedVersion:0,facts})).version,1);
+  assert.deepEqual((await personalProfile(db,'person',key,'GET',{})).facts,facts);
+  assert.deepEqual((await personalProfile(db,'other',key,'GET',{})).facts,[]);
+  assert.equal((await personalProfile(db,'person',key,'POST',{expectedVersion:0,facts})).version,1);
+  await assert.rejects(personalProfile(db,'person',key,'POST',{expectedVersion:0,facts:[]}),{status:409});
+  assert.ok(!JSON.stringify(sqlite.prepare('SELECT * FROM wl_private_profiles').all()).includes('Private test role'));
+  await call('person','role',{role:'clinician'});
+  assert.ok(!JSON.stringify(await call('person','patients')).includes('Private test role'));
+  await assert.rejects(personalProfile(db,'person',key,'POST',{expectedVersion:1,facts:[{...facts[0],source:'sample'}]}),{status:422});
+});
+test('personal handoff needs the owner, matches its destination and works without fictional pairing',async t=>{
+  const {db,call,sqlite}=fixture(); t.after(()=>sqlite.close()); await call('owner','session');
+  const run=async(actor,fn)=>{const tx=d1Transaction(db,actor);const result=await fn(tx);await tx.commit();return result};
+  const options={version:2,mode:'personal'};
+  await assert.rejects(run('other',tx=>permitHandoff(tx,'other','https://demo.example',options,false)),{status:403});
+  const grant=await run('owner',tx=>permitHandoff(tx,'owner','https://demo.example',options,true));
+  const args={mode:'personal',facts:[{field:'sleep',value:'Two awakenings',context:'Self-report in the last week.'}]};
+  const url=new URL(await run('owner',tx=>createReviewLink(tx,'owner',args,true)));
+  assert.equal(url.searchParams.get('profile'),'personal');
+  await assert.rejects(run('owner',tx=>redeemReviewLink(tx,'owner',{code:grant.resumeCode})),{status:403});
+  await assert.rejects(run('other',tx=>redeemReviewLink(tx,'other',{mode:'personal',code:grant.resumeCode},true)),{status:410});
+  const result=await run('owner',tx=>redeemReviewLink(tx,'owner',{mode:'personal',code:grant.resumeCode},true));
+  assert.ok(result.ciphertext);assert.ok(!JSON.stringify(result).includes('awakenings'));
 });
 

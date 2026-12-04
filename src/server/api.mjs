@@ -1,20 +1,20 @@
 import { createHash, randomInt } from 'node:crypto';
-import { applyReview, buildBrief, researchFeatures } from '../intake/index.mjs';
+import { applyReview, buildBrief, demoScope } from '../intake/index.mjs';
 import { getPanelCatalog, makeSpec, previewPanel, seedPeople } from '../panel/index.mjs';
 import { demand, digest, Fault, id, roles } from './core.mjs';
 import { getSignals } from './community.mjs';
 import { cleanText, dispatchWave, newWave, neutralInvitation, recordAnswer, releaseWave, simulateWave, surveyView, waveView, withdraw } from './waves.mjs';
+import { directory, effectiveGrants, enteredDetail, enteredFrame, entries, patientKey, patientSlot, patientSources, registerPair, saveProfile, seededDetail, visitScope } from './profiles.mjs';
 
-const scope = Object.freeze({ tenantId: 'demo-hospital', personId: 'demo-p014', encounterId: 'demo-v031' });
-const people = seedPeople(1600, scope.tenantId);
+const people = seedPeople(1600, demoScope.tenantId);
 const catalog = getPanelCatalog();
 const boroughs = new Map(catalog.dimensions.find(dim => dim.id === 'area').categories.map(cell => [cell.id, cell.label]));
 const instant = () => new Date().toISOString();
 const envRoles = (session) => session.roles ?? (session.facilitator ? roles : [session.role]);
 const inRole = (session, ...required) => demand(required.includes(session.role), 403, 'This operation requires the appropriate workspace role.');
 const paired = (session) => demand(session.paired, 403, 'Pair this device to the visit first.');
-const sessionView = (session) => ({ role: session.role, roles: envRoles(session), paired: Boolean(session.paired),
-  scope: session.role === 'patient' && session.paired ? scope : null,
+const sessionView = (session,state) => ({ role: session.role, roles: envRoles(session), paired: Boolean(session.paired),
+  scope: session.role === 'patient' && session.paired ? visitScope(state,patientKey(session)) : null,
   owner: Boolean(session.owner ?? session.facilitator), mode: 'synthetic' });
 const findItem = (items, key, message = 'This item is unavailable in this workspace.') => {
   const item = items.find(entry => entry.id === key);
@@ -22,26 +22,32 @@ const findItem = (items, key, message = 'This item is unavailable in this worksp
   return item;
 };
 const panelView = ({ id, name, size, createdAt, summary }) => ({ id, name, size, createdAt, summary });
-const visitView = (state) => ({ scope, version: state.record?.version ?? 0, findings: state.record?.findings ?? [],
+const visitView = (state,scope) => ({ scope, version: state.record?.version ?? 0, findings: state.record?.findings ?? [],
   followup: state.followup, contact: state.contact, grants: state.record?.grants ?? {care:false,research:false},
   researchProfile: state.researchProfile ?? null, paired: true });
 const audit = (state, kind, session, target) => state.audit.push({ at: instant(), action: kind, role: session?.role ?? 'survey', target });
-function researchPool(state) {
-  const population = people.map(person => state.withdrawn.includes(person.id) ? { ...person, consent: false, channels: [] } : person);
-  if (!state.record?.grants.research || state.withdrawn.includes(scope.personId)) return population;
-  const profile = researchFeatures(state.record, scope);
-  population.push({ id: scope.personId, tenantId: scope.tenantId, consent: true,
-    area: state.researchProfile?.area ?? null, age: state.researchProfile?.age ?? null,
-    channels: state.contact ? [state.contact] : [], barriers: profile.barriers, labResult: [], visitReason: [],
-    income: null, student: null, shift: null });
-  return population;
+function validSource(value) {
+  demand(patientSources.includes(value),422,'Choose entered, seeded or all profiles.');return value;
 }
-const frame = (state) => researchPool(state).filter(person => person.age >= 18 && boroughs.has(person.area));
-
-function cancelUnavailableIntakeInvitations(state) {
+function researchPool(state,source='all') {
+  validSource(source);
+  const seeded=source==='entered'?[]:people.map(person => state.withdrawn.includes(person.id) ? { ...person, consent:false, channels:[] } : person);
+  const entered=source==='seeded'?[]:entries(state).map(([key,slot])=>enteredFrame(state,key,slot));
+  return [...seeded,...entered];
+}
+const adult=person=>Number.isInteger(person.age)&&person.age>=18&&person.age<=125;
+const frame=(state,source)=>researchPool(state,source).filter(adult);
+function cohorts(state) {
+  return patientSources.map(id=>{
+    const pool=researchPool(state,id),consented=pool.filter(p=>p.consent),eligible=consented.filter(adult);
+    return {id,label:{all:'All profiles',entered:'Entered patients',seeded:'Seeded sample patients'}[id],total:pool.length,
+      consented:consented.length,eligible:eligible.length,contactable:eligible.filter(p=>p.channels.length).length};
+  });
+}
+function cancelUnavailableIntakeInvitations(state,key,slot) {
   for (const wave of state.waves) {
     for (const invitation of wave.invitations) {
-      if (invitation.personId === scope.personId && (!state.record?.grants.research || invitation.channel !== state.contact)) {
+      if (invitation.personId === key && (!effectiveGrants(slot).research || invitation.channel !== slot.contact)) {
         invitation.status = 'opted_out';
       }
     }
@@ -50,8 +56,11 @@ function cancelUnavailableIntakeInvitations(state) {
 
 function computePreview(state, spec) {
   let result;
-  try { result = previewPanel(frame(state), spec, { tenantId: scope.tenantId }); }
+  const source=validSource(spec.source??'all');
+  demand(source!=='entered'||!spec.balance?.some(rule=>rule?.mode==='benchmark'),422,'Use the approved entered pool or custom targets for this cohort.');
+  try { result = previewPanel(frame(state,source), {...spec,source}, { tenantId: demoScope.tenantId }); }
   catch (error) { throw new Fault(422, error.message || 'Invalid panel specification.'); }
+  result.summary.frameLabel={all:'All synthetic adult profiles',seeded:'Seeded adult sample',entered:'Entered adult patient profiles'}[source];
   return { id: id(), ...result };
 }
 
@@ -60,8 +69,9 @@ function safeSpec(body) {
     demand(typeof body.spec === 'object' && !Array.isArray(body.spec), 422, 'Invalid panel specification.');
     return body.spec;
   }
-  const { preset = 'city', size, seed, balance, eligibility } = body;
-  try { return makeSpec(preset, Object.fromEntries(Object.entries({ size, seed, balance, eligibility }).filter(([,v]) => v !== undefined))); }
+  const { preset = 'city', size, seed, balance, eligibility,source,requiresRecontact } = body;
+  const defaults=source==='entered'?{size:1,requiresRecontact:false,balance:[]}:{};
+  try { return makeSpec(preset, {...defaults,...Object.fromEntries(Object.entries({ size, seed, balance, eligibility,source,requiresRecontact }).filter(([,v]) => v !== undefined))}); }
   catch { throw new Fault(422, 'Choose a recognized panel preset.'); }
 }
 
@@ -102,16 +112,18 @@ export async function route(store, method, pathname, query, body, token, setSess
   if (method === 'GET' && pathname === '/api/health') return { status: 'ok', mode: 'synthetic' };
   if (method === 'GET' && pathname === '/api/session') {
     if (!session) { const fresh = await store.start(); setSessionCookie(fresh); session = await store.session(fresh); }
-    return sessionView(session);
+    return sessionView(session,session.role==='patient'&&session.paired?await store.get(session.workspace):null);
   }
   if (method === 'POST' && pathname === '/api/pair') {
     const link = await store.resolve('visit', body.token, true);
     demand(typeof body.verificationCode === 'string' && /^[0-9]{6}$/.test(body.verificationCode) &&
-      link.record_id === scope.encounterId + '/' + digest(body.verificationCode), 403, 'Check the visit verification code.');
+      link.record_id === demoScope.encounterId + '/' + digest(body.verificationCode), 403, 'Check the visit verification code.');
     demand(!session || session.facilitator || session.role === 'patient', 403, 'Use a separate patient account to pair this visit.');
     const fresh = await store.pair(session, link.workspace);
     if (fresh) setSessionCookie(fresh);
-    return visitView(await store.get(link.workspace));
+    const patient=await store.session(fresh??token),key=patientKey(patient),state=await store.get(link.workspace);
+    registerPair(state,key); await store.save(link.workspace,state);
+    return visitView(patientSlot(state,key),visitScope(state,key));
   }
   if (method === 'POST' && ['/api/team/join','/api/team/accept'].includes(pathname)) {
     const link = await store.resolve('team', body.token, true);
@@ -133,7 +145,7 @@ export async function route(store, method, pathname, query, body, token, setSess
   if (method === 'POST' && pathname === '/api/role') {
     demand(envRoles(session).includes(body.role), 403, 'Your account is not assigned to that role.');
     await store.setRole(session, body.role);
-    return sessionView({ ...session, role: body.role });
+    return sessionView({ ...session, role: body.role },body.role==='patient'&&session.paired?await store.get(session.workspace):null);
   }
   const state = await store.get(session.workspace);
   const persist = async (value) => { await store.save(session.workspace, state); return value; };
@@ -141,71 +153,102 @@ export async function route(store, method, pathname, query, body, token, setSess
     demand(session.facilitator || session.role === 'clinician', 403, 'Only the workspace owner or assigned clinician can issue visit requests.');
     const expires = Date.now() + 15 * 60_000;
     const code = String(randomInt(100_000, 1_000_000));
-    const token = store.issue(session.workspace, 'visit', scope.encounterId + '/' + digest(code), expires);
-    audit(state, 'visit.requested', session, scope.encounterId);
+    const token = store.issue(session.workspace, 'visit', demoScope.encounterId + '/' + digest(code), expires);
+    audit(state, 'visit.requested', session, demoScope.encounterId);
     return persist({ token, url: '/?pair=' + token, verificationCode: code, expiresAt: new Date(expires).toISOString() });
   }
   if (pathname === '/api/visit' && method === 'GET') {
     inRole(session, 'patient'); paired(session);
-    return visitView(state);
+    const key=patientKey(session);
+    return visitView(patientSlot(state,key),visitScope(state,key));
+  }
+  if(pathname==='/api/profile' && ['POST','GET'].includes(method)){
+    inRole(session,'patient'); paired(session);
+    const key=patientKey(session);
+    if(method==='GET')return enteredDetail(state,key);
+    const profile=saveProfile(state,key,body);
+    cancelUnavailableIntakeInvitations(state,key,patientSlot(state,key));
+    audit(state,'profile.saved',session,key);return persist(profile);
+  }
+  if(pathname==='/api/patients'&&method==='GET'){
+    inRole(session,'clinician','admin');return directory(state,people,validSource(query.get('source')??'all'),query);
+  }
+  const detailPath=pathname.match(/^\/api\/patients\/([a-zA-Z0-9-]+)$/);
+  if(detailPath&&method==='GET'){
+    inRole(session,'clinician','admin');const key=detailPath[1];
+    const sample=people.find(p=>p.id===key);if(sample)return seededDetail(sample);
+    const found=entries(state).find(([id,slot])=>key===id&&effectiveGrants(slot).care);
+    demand(found,404,'This profile is unavailable.');return enteredDetail(state,key,found[1]);
   }
   if (pathname === '/api/review' && method === 'POST') {
     inRole(session, 'patient'); paired(session);
+    const key=patientKey(session),slot=patientSlot(state,key,true),scope=visitScope(state,key);
     const { followup, contact, researchProfile, ...submission } = body;
     const hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
     demand(typeof submission.idempotencyKey === 'string' && submission.idempotencyKey.length >= 1 &&
       submission.idempotencyKey.length <= 150, 422, 'Include a valid submission key.');
-    const known = Object.hasOwn(state.processed, submission.idempotencyKey) && state.processed[submission.idempotencyKey];
+    const known = Object.hasOwn(slot.processed, submission.idempotencyKey) && slot.processed[submission.idempotencyKey];
     if (known) {
       demand(known === hash, 409, 'This submission key was already used. Refresh the visit.');
-      return visitView(state);
+      return visitView(slot,scope);
     }
-    demand(Object.keys(state.processed).length < 500, 429, 'This workspace has reached its review limit.');
-    try { state.record = applyReview(state.record, submission, scope); }
+    demand(Object.keys(slot.processed).length < 500, 429, 'This patient has reached the review limit.');
+    try { slot.record = applyReview(slot.record, submission, scope); }
     catch (error) {
       throw new Fault(error.status ?? (/version|stale|concurrent|conflict|idempotency/i.test(error.message) ? 409 : 422), error.message);
     }
     const grants = submission.grants;
-    if (!grants.care) state.followup = null;
-    else if (followup !== undefined) state.followup = cleanText(followup, 500) || null;
+    if (!grants.care) slot.followup = null;
+    else if (followup !== undefined) slot.followup = cleanText(followup, 500) || null;
     if (!grants.research) {
-      state.researchProfile = null;
+      slot.researchProfile = null;
     } else if (researchProfile !== undefined && researchProfile !== null) {
       const { area = null, age = null } = researchProfile;
       demand((area === null || boroughs.has(area)) && (age === null || (Number.isInteger(age) && age >= 0 && age <= 125)), 422,
         'Choose an available borough and enter a valid age, or leave these fields unknown.');
-      state.researchProfile = { area, age };
+      slot.researchProfile = { area, age };
     }
     if (contact !== undefined) {
       demand([null, '', 'none', 'email', 'sms', 'call'].includes(contact), 422, 'Choose an available contact channel.');
-      state.contact = contact && contact !== 'none' ? contact : null;
+      slot.contact = contact && contact !== 'none' ? contact : null;
     }
-    cancelUnavailableIntakeInvitations(state);
-    Object.defineProperty(state.processed, submission.idempotencyKey, {value: hash, enumerable: true, configurable: true});
+    slot.profileVersion=(slot.profileVersion??0)+1;slot.updatedAt=instant();
+    cancelUnavailableIntakeInvitations(state,key,slot);
+    Object.defineProperty(slot.processed, submission.idempotencyKey, {value: hash, enumerable: true, configurable: true});
     audit(state, 'visit.reviewed', session, scope.encounterId);
-    return persist(visitView(state));
+    return persist(visitView(slot,scope));
   }
   if (pathname === '/api/withdraw' && method === 'POST') {
     inRole(session, 'patient'); paired(session);
+    const key=patientKey(session),slot=patientSlot(state,key,true),scope=visitScope(state,key);
     demand(['care', 'research', 'recontact'].includes(body.purpose), 422, 'Choose a valid withdrawal purpose.');
-    if (body.purpose !== 'recontact' && state.record) {
-      state.record = applyReview(state.record, {scope, expectedVersion:state.record.version, idempotencyKey:id(),
-        grants:{...state.record.grants, [body.purpose]:false}, findings:[]},scope);
+    if (body.purpose !== 'recontact') {
+      (slot.denied??={})[body.purpose]=true;
+      if(slot.record)slot.record = applyReview(slot.record, {scope, expectedVersion:slot.record.version, idempotencyKey:id(),
+        grants:{...slot.record.grants, [body.purpose]:false}, findings:[]},scope);
     }
-    if (body.purpose === 'care') state.followup = null;
-    else if (body.purpose === 'research') state.researchProfile = null;
-    else state.contact = null;
-    cancelUnavailableIntakeInvitations(state);
+    if (body.purpose === 'care') slot.followup = null;
+    else if (body.purpose === 'research') slot.researchProfile = null;
+    else slot.contact = null;
+    slot.profileVersion=(slot.profileVersion??0)+1;slot.updatedAt=instant();
+    cancelUnavailableIntakeInvitations(state,key,slot);
     audit(state, 'grant.withdrawn.' + body.purpose, session, scope.encounterId);
-    return persist(visitView(state));
+    return persist(visitView(slot,scope));
   }
   if (pathname === '/api/brief' && method === 'GET') {
     inRole(session, 'clinician');
-    if (!state.record) return { findings: [], chart: [], followup: null, discrepancies: [], version: 0 };
-    return { ...buildBrief(state.record, scope, state.followup), version: state.record.version };
+    const target=query.get('patientId');
+    const available=entries(state).filter(([,slot])=>effectiveGrants(slot).care);
+    const selected=target?available.find(([key])=>key===target):available.sort((a,b)=>(b[1].updatedAt??'').localeCompare(a[1].updatedAt??''))[0];
+    if(target)demand(selected,404,'This visit is unavailable.');
+    if(!selected)return { findings:[],chart:[],followup:null,discrepancies:[],version:0,profile:null };
+    const [key,slot]=selected,scope=visitScope(state,key);
+    return {...buildBrief(slot.record,scope,slot.followup),version:slot.record?.version??slot.profileVersion??0,profile:enteredDetail(state,key,slot)};
   }
-  if (pathname === '/api/catalog' && method === 'GET') { inRole(session, 'planner', 'admin'); return catalog; }
-  if (pathname === '/api/signals' && method === 'GET') { inRole(session, 'planner', 'admin'); return getSignals(researchPool(state)); }
+  if (pathname === '/api/catalog' && method === 'GET') { inRole(session, 'planner', 'admin'); return {...catalog,cohorts:cohorts(state)}; }
+  if (pathname === '/api/signals' && method === 'GET') {
+    inRole(session, 'planner', 'admin');const source=validSource(query.get('source')??'all');return {...getSignals(researchPool(state,source),10,source),source};
+  }
   if (pathname === '/api/overview' && method === 'GET') {
     inRole(session, 'planner', 'admin');
     const population = frame(state);

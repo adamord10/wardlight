@@ -1,30 +1,32 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import {draftFactSchema,normalizeDraftFacts,maxProfileBytes} from '../src/intake/profile-draft.mjs';
+import { Buffer } from 'node:buffer';
 import { demand, digest, secret } from '../src/server/core.mjs';
 
 const permitDuration = 10 * 60_000;
 const ticketDuration = 5 * 60_000;
 const encounterId = 'demo-v031';
 const safeProperties = (object, keys) => Object.keys(object).every(key => keys.includes(key));
-const b64url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+const b64url = bytes => Buffer.from(bytes).toString('base64url');
 const encoder = new TextEncoder();
 const sameHex = (a,b) => a.length === b.length && timingSafeEqual(encoder.encode(a),encoder.encode(b));
 const name = 'prepare_visit_review';
-const statementsSchema = {
-  type: 'array', minItems: 1, maxItems: 6, items: { type: 'string', minLength: 1, maxLength: 220 },
-  description: 'One to six short, assistant-authored draft statements about the fictional visit that the user asked to review.',
-};
 export const handoffTool = {
-  name, title: 'Prepare a fictional visit for review',
-  description: 'After a paired patient enables a one-time handoff in Wardlight, prepare a private review link for this fictional demo. Send only requested visit details. Omit identifying details, clinical records, raw transcripts and unrelated conversation. Patient approval happens in Wardlight before sharing.',
-  inputSchema: {
-    type: 'object',
-    properties: { statements: statementsSchema, synthetic: { type: 'boolean', const: true, description: 'The current task uses a fictional patient and fictional information.' } },
-    required: ['synthetic','statements'], additionalProperties: false,
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  name, title: 'Prepare a pre-visit profile',
+  description: 'Build a broad pre-visit profile from this conversation and relevant remembered context ChatGPT can access. Cover every supported field for which the person has supplied information. A chief complaint is optional. Include timing, frequency, observations, purchases and open questions. Distinguish questions from diagnoses, orders from actual use, and community observations from verified trends. Record race, ethnicity and finances only when stated. Omit guesses, invented facts and other people’s identifying details. Choose personal only when the caller opened My private profile and requests their own information. Choose demo for fictional records.',
+  inputSchema: {type:'object',properties:{
+    mode:{type:'string',enum:['demo','personal'],description:'Destination selected in Wardlight. Choose personal for a real self-profile.'},facts:draftFactSchema
+  },required:['mode','facts'],additionalProperties:false},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}
 };
 
-async function pairedHandoff(tx, identity) {
+async function pairedHandoff(tx, identity, mode, allowPersonal) {
+  if (mode === 'personal') {
+    demand(allowPersonal,403,'My private profile is available only to its signed-in owner.');
+    await tx.session();
+    return tx.handoffScope(digest(JSON.stringify(['private-profile-v1',identity])));
+  }
+  demand(mode === 'demo',422,'Choose a valid profile destination.');
   const session = await tx.session();
   demand(session?.role === 'patient' && session.paired, 403, 'Open the fictional visit as the paired patient in Wardlight first.');
   // The scope includes the same authenticated Site principal, workspace and fictional encounter at every step.
@@ -37,11 +39,11 @@ function permitResponse(grant) {
   return grant.version === 2 ? {version:2,resumeCode:grant.resumeCode,expiresAt} : {expiresAt};
 }
 
-export async function permitHandoff(tx, identity, origin, options = {}) {
+export async function permitHandoff(tx, identity, origin, options = {}, allowPersonal = false) {
   const version = options.version ?? (options.replace === true ? 2 : 1);
-  demand([1,2].includes(version) && safeProperties(options,['version','replace']) &&
+  demand([1,2].includes(version) && safeProperties(options,['version','replace','mode']) &&
     (options.replace === undefined || typeof options.replace === 'boolean'),422,'Choose a supported handoff version.');
-  const { current, save } = await pairedHandoff(tx,identity);
+  const { current, save } = await pairedHandoff(tx,identity,options.mode ?? 'demo',allowPersonal);
   if (current && !options.replace) {
     demand(current.phase === 'permit', 409, 'A review is already prepared. Open it in your Wardlight tab or replace it with a new draft.');
     if (current.version === 2 || version === 1) return permitResponse(current);
@@ -65,11 +67,22 @@ function validateStatements(args) {
   return plain;
 }
 
-export async function createReviewLink(tx, identity, args) {
-  const { current, save } = await pairedHandoff(tx,identity);
-  demand(current?.phase !== 'prepared',409,'A draft is ready. Return to your Wardlight tab and open your prepared draft.');
-  demand(current?.phase === 'permit', 409,'Enable a new one-time handoff in the paired Wardlight visit first.');
-  const plain = validateStatements(args);
+export async function createReviewLink(tx, identity, args, allowPersonal = false) {
+  const structured = args && Object.hasOwn(args, 'facts');
+  const mode = structured ? args.mode : 'demo';
+  let plain;
+  if (structured) {
+    demand(['demo','personal'].includes(mode) && safeProperties(args,['mode','facts']),422,'Send a destination and an array of profile facts.');
+    try { plain = encoder.encode(JSON.stringify({mode,facts:normalizeDraftFacts(args.facts)})); }
+    catch (error) { demand(false,422,error.message); }
+    demand(plain.byteLength <= maxProfileBytes,422,'Shorten the longest context notes and try again.');
+  } else {
+    plain = validateStatements(args); // Previously installed tools can finish fictional handoffs.
+  }
+  const {current,save} = await pairedHandoff(tx,identity,mode,allowPersonal);
+  demand(current?.phase !== 'prepared',409,'A draft is ready. Open it in Wardlight.');
+  demand(current?.phase === 'permit',409,'Open the matching profile and choose Use ChatGPT context in Wardlight first.');
+  demand(!structured || current.version === 2,409,'Reopen ChatGPT setup in Wardlight to start a structured profile.');
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const rawKey = current.version === 2 ? Uint8Array.from(current.resumeCode.match(/../g), byte => parseInt(byte,16)) : crypto.getRandomValues(new Uint8Array(32));
   const key = await crypto.subtle.importKey('raw',rawKey,{name:'AES-GCM'},false,['encrypt']);
@@ -81,6 +94,7 @@ export async function createReviewLink(tx, identity, args) {
     await save({version:2,phase:'prepared',codeHash:digest(current.resumeCode),iv:b64url(iv),ciphertext:b64url(draft),expires});
     const url = new URL('/',current.origin);
     url.searchParams.set('review',current.resumeCode);
+    if (mode === 'personal') url.searchParams.set('profile','personal');
     return url.href;
   }
   const ticket = secret();
@@ -91,10 +105,10 @@ export async function createReviewLink(tx, identity, args) {
   return url.href;
 }
 
-export async function redeemReviewLink(tx, identity, body) {
-  const { current, save } = await pairedHandoff(tx,identity);
+export async function redeemReviewLink(tx, identity, body, allowPersonal = false) {
+  const { current, save } = await pairedHandoff(tx,identity,body.mode ?? 'demo',allowPersonal);
   if (Object.hasOwn(body,'code')) {
-    demand(safeProperties(body,['code']) && typeof body.code === 'string' && /^[0-9a-f]{64}$/.test(body.code),
+    demand(safeProperties(body,['code','mode']) && typeof body.code === 'string' && /^[0-9a-f]{64}$/.test(body.code),
       422,'A review code must contain 64 lowercase hexadecimal characters.');
     if (current?.version === 2 && current.phase === 'permit' && sameHex(body.code,current.resumeCode)) {
       demand(false,409,'ChatGPT has not prepared this draft yet. Run Wardlight in ChatGPT and try again.');

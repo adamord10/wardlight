@@ -62,7 +62,7 @@ export function d1Transaction(db, signedIdentity) {
       const a = await readAccount();
       if (!a) return null;
       const owner = a.assigned === 'owner';
-      return { workspace: a.workspace, role: a.role, assigned: a.assigned, paired: Boolean(a.paired),
+      return { workspace: a.workspace, actorKey: principal, role: a.role, assigned: a.assigned, paired: Boolean(a.paired),
         facilitator: owner, owner, roles: owner ? roles : [a.assigned] };
     },
     async start() {

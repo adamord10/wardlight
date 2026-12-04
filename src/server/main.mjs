@@ -10,7 +10,7 @@ import { openPostgres } from './postgres.mjs';
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const staticRoot = resolve(projectRoot, 'public');
 const sourceRoot = resolve(projectRoot, 'src/intake');
-const browserModules = new Set(['index.mjs', 'sources.mjs', 'review.mjs', 'brief.mjs', 'auto-search.mjs']);
+const browserModules = new Set(['index.mjs', 'sources.mjs', 'review.mjs', 'brief.mjs', 'auto-search.mjs', 'profile.mjs', 'profile-search.mjs', 'profile-draft.mjs']);
 const mime = { '.html':'text/html', '.css':'text/css', '.mjs':'text/javascript', '.js':'text/javascript',
   '.png':'image/png', '.svg':'image/svg+xml', '.ico':'image/x-icon', '.woff2':'font/woff2', '.json':'application/json' };
 const limit = 256 * 1024;
