@@ -59,6 +59,10 @@ The first hosted release is owner-private. When the roster is ready, grant the i
 - The care brief reads a synthetic FHIR R4 bundle. The source archive and skipped excerpts stay local. Only reviewed data enters a submission. Survey invitations, phone calls and delivery receipts are simulated. The planner sees aggregate results. Participant or operator input and generated scenario replies are counted separately.
 - Exhibit features include grant withdrawal, stale review detection, idempotent writes, immutable panel draws, clinical test event filtering, multi-dimensional targets, question versioning, opt-outs, and separate reach and response denominators. Sparse community breakdowns are suppressed. The local and hosted stores hold fictional records only.
 
+## RPP avatar export
+
+Run `npm run build:rpp-avatars` to create `fixtures/rpp-demo-people.json` and `fixtures/rpp-avatars.json` from the deterministic 1,600-person synthetic pool. The avatar file groups research-consented participants into broad health-need profiles based on recent coded visit reason (headache, cough, routine, or no recent coded reason). It summarizes age band, borough, reported barriers, contactability, and recent positive influenza A for each profile; profiles are ranked by participant count. Person IDs are used only to remove duplicate rows and are not exported. To process a later JSON array or an object containing a `people` array, run `node scripts/build-rpp-avatars.mjs --input path/to/people.json --output fixtures/rpp-avatars.json`. The input fields used are `id`, `consent` or `researchConsent`, `visitReason`, `age`, `area` or `borough`, `barriers`, `channels`, and optionally `labResult`. This output is descriptive and does not make prediction claims. See [the avatar handoff brief](fixtures/rpp-avatar-brief.md) for a ready-to-present summary of the synthetic run.
+
 ## Verify the build
 
 ```sh

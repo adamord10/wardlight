@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 2,
+  "title": "RPP health-need avatars",
+  "generatedAt": "2026-12-03T12:00:00Z",
+  "synthetic": true,
+  "source": "Wardlight deterministic synthetic frame",
+  "method": "One broad avatar per recent coded visit-reason category (90-day window). Profiles include consented participants; borough, age band, reported barriers, contactability and recent positive influenza A are summaries, not grouping keys. Sorted by participant count.",
+  "interpretation": "This is a descriptive synthetic RPP demo, not a forecast. Barrier counts can overlap because participants may report multiple barriers. Association or prediction claims require suitable outcome data and analysis.",
+  "summary": {
+    "inputRows": 1600,
+    "usableRows": 1600,
+    "distinctParticipants": 1600,
+    "researchConsentedParticipants": 1418,
+    "contactableConsentedParticipants": 1246,
+    "avatars": 4,
+    "mostRepresentedAvatarId": "rpp-need-headache"
+  },
+  "avatars": [
+    {
+      "avatarId": "rpp-need-headache",
+      "label": "Headache-related visit",
+      "healthNeed": {
+        "id": "headache",
+        "label": "Headache-related visit",
+        "description": "A recent coded visit reason of headache."
+      },
+      "participantCount": 389,
+      "contactableCount": 348,
+      "ageBands": {
+        "65-plus": 139,
+        "35-64": 160,
+        "18-34": 90
+      },
+      "boroughs": {
+        "manhattan": 107,
+        "staten-island": 43,
+        "bronx": 76,
+        "queens": 65,
+        "brooklyn": 98
+      },
+      "reportedBarriers": {
+        "transport": 56,
+        "pharmacy": 45,
+        "food": 45,
+        "other": 0
+      },
+      "recentPositiveInfluenzaACount": 46,
+      "populationShare": 0.2743300423131171,
+      "populationRank": 1
+    },
+    {
+      "avatarId": "rpp-need-routine",
+      "label": "Routine visit",
+      "healthNeed": {
+        "id": "routine",
+        "label": "Routine visit",
+        "description": "A recent coded visit reason of routine care."
+      },
+      "participantCount": 383,
+      "contactableCount": 329,
+      "ageBands": {
+        "65-plus": 150,
+        "35-64": 151,
+        "18-34": 82
+      },
+      "boroughs": {
+        "queens": 66,
+        "manhattan": 121,
+        "brooklyn": 94,
+        "staten-island": 35,
+        "bronx": 67
+      },
+      "reportedBarriers": {
+        "transport": 40,
+        "pharmacy": 49,
+        "food": 39,
+        "other": 0
+      },
+      "recentPositiveInfluenzaACount": 49,
+      "populationShare": 0.27009873060648804,
+      "populationRank": 2
+    },
+    {
+      "avatarId": "rpp-need-cough",
+      "label": "Cough-related visit",
+      "healthNeed": {
+        "id": "cough",
+        "label": "Cough-related visit",
+        "description": "A recent coded visit reason of cough."
+      },
+      "participantCount": 367,
+      "contactableCount": 326,
+      "ageBands": {
+        "65-plus": 141,
+        "35-64": 142,
+        "18-34": 84
+      },
+      "boroughs": {
+        "brooklyn": 109,
+        "bronx": 75,
+        "queens": 64,
+        "manhattan": 86,
+        "staten-island": 33
+      },
+      "reportedBarriers": {
+        "transport": 42,
+        "pharmacy": 43,
+        "food": 50,
+        "other": 0
+      },
+      "recentPositiveInfluenzaACount": 48,
+      "populationShare": 0.25881523272214385,
+      "populationRank": 3
+    },
+    {
+      "avatarId": "rpp-need-unknown",
+      "label": "No recent coded visit reason",
+      "healthNeed": {
+        "id": "unknown",
+        "label": "No recent coded visit reason",
+        "description": "No supported visit reason was recorded in the 90-day window."
+      },
+      "participantCount": 279,
+      "contactableCount": 243,
+      "ageBands": {
+        "18-34": 67,
+        "35-64": 122,
+        "65-plus": 90
+      },
+      "boroughs": {
+        "manhattan": 73,
+        "bronx": 51,
+        "brooklyn": 62,
+        "queens": 56,
+        "staten-island": 37
+      },
+      "reportedBarriers": {
+        "transport": 37,
+        "pharmacy": 40,
+        "food": 32,
+        "other": 0
+      },
+      "recentPositiveInfluenzaACount": 32,
+      "populationShare": 0.19675599435825106,
+      "populationRank": 4
+    }
+  ]
+}
