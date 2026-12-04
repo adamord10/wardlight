@@ -283,7 +283,22 @@ export async function route(store, method, pathname, query, body, token, setSess
     audit(state, 'panel.frozen', session, panel.id);
     return persist(panelView(panel));
   }
-  if (pathname === '/api/panels' && method === 'GET') { inRole(session, 'planner'); return { panels: state.panels.map(panelView) }; }
+  if (pathname === '/api/panels' && method === 'GET') {
+    inRole(session, 'planner');
+    return { panels: state.panels.map(panel => ({ ...panelView(panel),
+      releasedWaves: state.waves.filter(wave => wave.panelId === panel.id && wave.status !== 'draft').length })) };
+  }
+  const panelDelete = pathname.match(/^\/api\/panels\/([a-zA-Z0-9-]+)\/delete$/);
+  if (panelDelete && method === 'POST') {
+    inRole(session, 'planner');
+    const panel = findItem(state.panels, panelDelete[1]);
+    demand(!state.waves.some(wave => wave.panelId === panel.id && wave.status !== 'draft'), 409,
+      'This panel has a released poll wave, so it is kept for the record.');
+    state.panels = state.panels.filter(item => item.id !== panel.id);
+    state.waves = state.waves.filter(wave => wave.panelId !== panel.id);
+    audit(state, 'panel.deleted', session, panel.id);
+    return persist({ deleted: panel.id });
+  }
   if (pathname === '/api/waves' && method === 'POST') {
     inRole(session, 'planner');
     demand(state.waves.length < 30, 429, 'This workspace has reached its wave limit.');

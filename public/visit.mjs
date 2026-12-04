@@ -68,7 +68,7 @@ export async function intakePage(ctx){
     const known=new Set(saved.catalog.map(f=>f.id)),next=mergeProfileFacts(facts,incoming.filter(f=>known.has(f.field)))
     const count=next.length-facts.length
     facts=next;dirty=dirty||count>0;missingOnly=false
-    message=description+' '+(count===0?'No new profile facts were found.':
+    message=description+' '+(count===0?(saved.version>0?'Everything found is already in the saved profile.':'No new profile facts were found.'):
       count+' new '+(count===1?'fact is':'facts are')+' ready. Save profile to keep your changes.')
     start()
   }
@@ -98,7 +98,9 @@ export async function intakePage(ctx){
       message&&h('div',{class:'receipt',role:'status'},h('strong',{},message),dirty&&h('div',{class:'actions tight'},
         btn('Save profile',()=>save(facts),'primary','check'),btn('Discard draft',()=>{facts=saved.facts;dirty=false;message='Draft discarded';start()}))),
       h('div',{class:'section-actions profile-toolbar'},h('div',{},h('h2',{},missingOnly?'Missing details':'Profile details'),
-        h('p',{class:'help'},(saved.catalog.length-gaps.length)+' of '+saved.catalog.length+' fields available')),
+        h('p',{class:'help'},(saved.catalog.length-gaps.length)+' of '+saved.catalog.length+' fields available'),
+        !personal&&saved.version>0&&h('p',{class:'help',role:'status'},dirty?h('strong',{},'Unsaved changes. Choose Save profile to keep them.'):
+          [h('strong',{},'✓ Saved to Harbor Hospital'),saved.updatedAt?' · '+new Date(saved.updatedAt).toLocaleString():'',' · listed in Patient directory'])),
         h('div',{class:'actions tight'},btn(missingOnly?'Show all fields':'Show missing fields',()=>{missingOnly=!missingOnly;start()}),
           !personal&&saved.version>0&&current.roles.includes('clinician')&&btn('Open visit brief',()=>ctx.go('brief'),'secondary','brief'))),
       h('div',{class:'profile-sections'},profileSections(profile,{onEdit:editor,missingOnly})))
@@ -224,6 +226,8 @@ export async function briefPage(ctx){
     !profile&&!chart.length&&!findings.length&&panel(empty('Awaiting patient profile','Pair a patient device to collect their fictional intake.')),
     discrepancies.length>0&&panel(cardHead('Needs reconciliation'),discrepancies.map(d=>h('div',{class:'item'},
       h('h3',{},d.label),h('p',{},'Chart · '+d.chart),h('p',{},'Patient · '+d.value)))),
+    profile&&availableFacts(profile,'visitReason').length>0&&panel(cardHead('Reason for visit','Stated by the patient'),
+      ['visitReason','symptomTimeline'].flatMap(id=>availableFacts(profile,id).map(f=>h('div',{class:'item'},h('h3',{},f.value),h('small',{},id==='visitReason'?'Reason for visit':'Symptom timeline'))))),
     profile&&[panel(cardHead(profile.label||'Patient profile','Saved patient profile')),h('div',{class:'profile-sections'},profileSections(profile))],
     findings.length>0&&panel(cardHead('Patient-reviewed findings'),findings.map(f=>h('div',{class:'item'},h('h3',{},f.label),h('p',{},f.value),
       h('details',{},h('summary',{},'View approved source'),h('blockquote',{},f.quote),h('small',{},[f.reviewSource,f.speaker,f.source,f.locator].filter(Boolean).join(' · ')))))),
